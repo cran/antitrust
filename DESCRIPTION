@@ -1,8 +1,8 @@
 Package: antitrust
 Type: Package
 Title: Tools for Antitrust Practitioners
-Version: 0.99.29
-Date: 2025-09-03
+Version: 0.99.30
+Date: 2025-09-12
 Authors@R: c(person("Charles", "Taragin", email = "ctaragin+antitrustr@gmail.com",
                   role = c("aut", "cre")),
              person("Michael", "Sandfort",
@@ -12,7 +12,7 @@ Authors@R: c(person("Charles", "Taragin", email = "ctaragin+antitrustr@gmail.com
                   )
 Maintainer: Charles Taragin <ctaragin+antitrustr@gmail.com>
 Imports: methods, BB, numDeriv
-Suggests: ggplot2, knitr, bookdown, rmarkdown, competitiontoolbox
+Suggests: MASS, ggplot2, knitr, bookdown, rmarkdown, competitiontoolbox
 VignetteBuilder: knitr
 Encoding: UTF-8
 Description: A collection of tools for antitrust practitioners, including the ability to calibrate different consumer demand systems and simulate the effects of mergers under different competitive regimes.
@@ -37,11 +37,11 @@ Collate: 'AntitrustClasses.R' 'BertrandClasses.R'
         'CournotFunctions.R' 'HHIFunctions.R' 'LinearFunctions.R'
         'LogitFunctions.R' 'SimFunctions.R' 'VerticalFunctions.R'
         'antitrust-deprecated.R'
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.3
 NeedsCompilation: no
-Packaged: 2025-09-04 20:30:32 UTC; m1cst00
+Packaged: 2025-09-12 17:18:16 UTC; ctara
 Author: Charles Taragin [aut, cre],
   Michael Sandfort [aut],
   Shlok Goyal [ctb]
 Repository: CRAN
-Date/Publication: 2025-09-05 16:30:14 UTC
+Date/Publication: 2025-09-13 05:11:27 UTC

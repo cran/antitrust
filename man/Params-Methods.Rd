@@ -25,6 +25,7 @@
 \alias{calcSlopes,Cournot-method}
 \alias{calcSlopes,Stackelberg-method}
 \alias{calcSlopes,VertBargBertLogit-method}
+\alias{calcSlopes,LogitBLP-method}
 \alias{calcSlopes,BargainingLogit-method}
 \alias{calcSlopes,Bargaining2ndLogit-method}
 \alias{getParms}
@@ -33,7 +34,18 @@
 \alias{getParms,VertBargBertLogit-method}
 \alias{getNestsParms}
 \alias{getNestsParms,PCAIDSNests-method}
+\alias{getNestsParms,LogitNests-method}
+\alias{getNestsParms,Auction2ndLogitNests-method}
+\alias{getNestsParms,CESNests-method}
+\alias{getNestsParms,VertBargBertLogitNests-method}
+\alias{getNestsParms,VertBarg2ndLogitNests-method}
 \alias{calcSlopes,LogitCournot-method}
+\alias{calcSlopes,BargainingLogitALM-method}
+\alias{calcSlopes,LogitCournotALM-method}
+\alias{calcSlopes,CESCournot-method}
+\alias{calcSlopes,CESCournotALM-method}
+\alias{calcSlopes,Auction2ndCES-method}
+\alias{calcSlopes,Auction2ndCESALM-method}
 \title{Methods for Calculating Demand Parameters}
 \usage{
 \S4method{calcSlopes}{Cournot}(object)
@@ -43,6 +55,8 @@
 \S4method{calcSlopes}{Linear}(object)
 
 \S4method{calcSlopes}{Logit}(object)
+
+\S4method{calcSlopes}{LogitBLP}(object)
 
 \S4method{calcSlopes}{LogitCournot}(object)
 
@@ -80,6 +94,8 @@
 
 \S4method{calcSlopes}{Bargaining2ndLogit}(object)
 
+\S4method{calcSlopes}{BargainingLogitALM}(object)
+
 \S4method{calcSlopes}{VertBargBertLogit}(object)
 
 \S4method{getParms}{Bertrand}(object, digits = 10)
@@ -87,6 +103,26 @@
 \S4method{getParms}{VertBargBertLogit}(object, digits = 10)
 
 \S4method{getNestsParms}{PCAIDSNests}(object)
+
+\S4method{getNestsParms}{LogitNests}(object)
+
+\S4method{getNestsParms}{Auction2ndLogitNests}(object)
+
+\S4method{getNestsParms}{CESNests}(object)
+
+\S4method{getNestsParms}{VertBargBertLogitNests}(object)
+
+\S4method{getNestsParms}{VertBarg2ndLogitNests}(object)
+
+\S4method{calcSlopes}{LogitCournotALM}(object)
+
+\S4method{calcSlopes}{CESCournot}(object)
+
+\S4method{calcSlopes}{CESCournotALM}(object)
+
+\S4method{calcSlopes}{Auction2ndCES}(object)
+
+\S4method{calcSlopes}{Auction2ndCESALM}(object)
 }
 \arguments{
 \item{object}{An instance of the respective class (see description for the classes)}

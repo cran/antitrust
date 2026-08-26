@@ -77,17 +77,17 @@ setMethod(
 
     if(levels){
       
-      if(rel=="cost") {cmcr <- cmcr*object@mcPre}
-      else{cmcr <- cmcr*object@pricePre}
+      if(rel=="cost") {cmcr <- cmcr*object@mcPre[isParty]}
+      else{cmcr <- cmcr*object@pricePre[isParty]}
       
-      cmcr[!isParty & is.na(cmcr)] <- 0}
+    }
     else{cmcr <- cmcr * 100}
     
     if(market){
       sharePost <- calcShares(object, preMerger=FALSE, revenue =FALSE)
       if(all(is.na(sharePost))) sharePost <- calcShares(object, preMerger=FALSE, revenue = TRUE)
       sharePost <- sharePost[isParty]
-      sharePost <- sharePost/sum(sharePost)
+      sharePost <- sharePost/sum(sharePost,na.rm=TRUE)
 
       cmcr <- sum( cmcr * sharePost, na.rm = TRUE )
     }

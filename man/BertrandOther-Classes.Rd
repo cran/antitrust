@@ -82,7 +82,7 @@ For Bertrand, objects can be created by calls of the form \code{new("Bertrand", 
 
 For Linear, objects can be created by using the constructor function \code{\link{linear}}.
 
-For LogLin, objects can be created by using the constructor function \code{\link{loglin}}.
+For LogLin, objects can be created by using the constructor function \code{\link{loglinear}}.
 
 For AIDS, objects can be created by using the constructor function \code{\link{aids}}.
 
@@ -113,12 +113,12 @@ Class \code{\linkS4class{Antitrust}}, by class \code{\linkS4class{Bertrand}}, di
 }
 
 \examples{
-showClass("Bertrand")           # get a detailed description of the class
-showClass("Linear")           # get a detailed description of the class
-showClass("LogLin")           # get a detailed description of the class
-showClass("AIDS")           # get a detailed description of the class
-showClass("PCAIDS")           # get a detailed description of the class
-showClass("PCAIDSNests")           # get a detailed description of the class
+showClass("Bertrand") # get a detailed description of the class
+showClass("Linear") # get a detailed description of the class
+showClass("LogLin") # get a detailed description of the class
+showClass("AIDS") # get a detailed description of the class
+showClass("PCAIDS") # get a detailed description of the class
+showClass("PCAIDSNests") # get a detailed description of the class
 }
 \author{
 Charles Taragin \email{ctaragin+antitrustr@gmail.com}

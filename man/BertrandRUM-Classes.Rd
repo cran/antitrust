@@ -4,7 +4,10 @@
 \name{BertrandRUM-Classes}
 \alias{BertrandRUM-Classes}
 \alias{Logit-class}
+\alias{LogitBLP-class}
+\alias{CournotBLP-class}
 \alias{LogitCournot-class}
+\alias{LogitCournotALM-class}
 \alias{LogitCap-class}
 \alias{LogitCapALM-class}
 \alias{LogitNests-class}
@@ -12,6 +15,8 @@
 \alias{LogitALM-class}
 \alias{CES-class}
 \alias{CESALM-class}
+\alias{CESCournot-class}
+\alias{CESCournotALM-class}
 \alias{CESNests-class}
 \title{\dQuote{Bertrand RUM} Classes}
 \description{
@@ -39,6 +44,12 @@ The \dQuote{CES} class has the information for a CES demand system
 The \dQuote{CESALM} class has the information for a CES demand system and
 assumes that firms are playing a differentiated products Bertrand pricing game with unknown market elasticity.
 
+The \dQuote{CESCournot} class has the information for a CES demand system
+under the assumption that firms are playing a differentiated products Cournot quantity game.
+
+The \dQuote{CESCournotALM} class has the information for a CES demand system
+under the assumption that firms are playing a differentiated products Cournot quantity game with unknown market elasticity.
+
 The \dQuote{CESNests} class has the information for a nested CES demand system.
 
 Let k denote the number of products produced by all firms below.
@@ -53,6 +64,8 @@ Let k denote the number of products produced by all firms below.
 \item{\code{normIndex}}{An integer specifying the product index against which the mean values of all other products are normalized.}
 
 \item{\code{shareInside}}{The share of customers that purchase any of the products included in the `prices' vector.}
+
+\item{\code{weights}}{A length k vector of non-negative product weights used in minimum-distance calibration.}
 
 \item{\code{priceOutside}}{The price of the outside good. Default is 0.}
 
@@ -105,6 +118,10 @@ For CES, objects can be created by using the constructor function \code{\link{ce
 For CESALM, objects can be created by using the constructor function \code{\link{ces.alm}}.
 
 For CESNests, objects can be created by using the constructor function \code{\link{ces.nests}}.
+
+For CESCournot, objects can be created by using the constructor function \code{\link{ces.cournot}}.
+
+For CESCournotALM, objects can be created by using the constructor function \code{\link{ces.cournot.alm}}.
 }
 
 \section{Extends}{
@@ -149,14 +166,14 @@ Class \code{\linkS4class{Antitrust}}, by class \code{\linkS4class{Bertrand}}, di
 }
 
 \examples{
-showClass("Logit")           # get a detailed description of the class
-showClass("LogitCap")           # get a detailed description of the class
-showClass("LogitNests")           # get a detailed description of the class
-showClass("LogitNestsALM")           # get a detailed description of the class
-showClass("LogitALM")           # get a detailed description of the class
-showClass("CES")           # get a detailed description of the class
-showClass("CESALM")           # get a detailed description of the class
-showClass("CESNests")           # get a detailed description of the class
+showClass("Logit") # get a detailed description of the class
+showClass("LogitCap") # get a detailed description of the class
+showClass("LogitNests") # get a detailed description of the class
+showClass("LogitNestsALM") # get a detailed description of the class
+showClass("LogitALM") # get a detailed description of the class
+showClass("CES") # get a detailed description of the class
+showClass("CESALM") # get a detailed description of the class
+showClass("CESNests") # get a detailed description of the class
 }
 \author{
 Charles Taragin \email{ctaragin+antitrustr@gmail.com}

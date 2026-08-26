@@ -16,12 +16,20 @@
 \alias{calcMargins,Cournot-method}
 \alias{calcMargins,BargainingLogit-method}
 \alias{calcMargins,Bargaining2ndLogit-method}
+\alias{calcMargins,CES-method}
+\alias{calcMargins,CESCournot-method}
 \alias{calcMargins,Auction2ndCap-method}
+\alias{calcMargins,Auction2ndCES-method}
+\alias{calcMargins,CournotBLP-method}
 \title{Methods for Calculating Margins}
 \usage{
 \S4method{calcMargins}{Bertrand}(object, preMerger = TRUE, level = FALSE)
 
+\S4method{calcMargins}{CES}(object, preMerger = TRUE, level = FALSE)
+
 \S4method{calcMargins}{LogitCournot}(object, preMerger = TRUE, level = FALSE)
+
+\S4method{calcMargins}{CESCournot}(object, preMerger = TRUE, level = FALSE)
 
 \S4method{calcMargins}{Bargaining2ndLogit}(object, preMerger = TRUE, exAnte = FALSE, level = TRUE)
 
@@ -41,7 +49,11 @@
 
 \S4method{calcMargins}{Auction2ndLogit}(object, preMerger = TRUE, exAnte = FALSE, level = TRUE)
 
-\S4method{calcMargins}{Auction2ndLogitNests}(object, preMerger = TRUE, exAnte = FALSE, level = FALSE)
+\S4method{calcMargins}{Auction2ndCES}(object, preMerger = TRUE, exAnte = FALSE, level = FALSE)
+
+\S4method{calcMargins}{Auction2ndLogitNests}(object, preMerger = TRUE, exAnte = FALSE, level = TRUE)
+
+\S4method{calcMargins}{CournotBLP}(object, preMerger = TRUE, level = FALSE)
 }
 \arguments{
 \item{object}{An instance of one of the classes listed above.}
@@ -49,7 +61,7 @@
 \item{preMerger}{If TRUE, returns pre-merger outcome. If
 FALSE, returns post-merger outcome.  Default is TRUE.}
 
-\item{level}{IF TRUE, return margins in dollars. If FALSE, returns 
+\item{level}{IF TRUE, return margins in dollars. If FALSE, returns
 margins in proportions. Default for most classes is FALSE.}
 
 \item{exAnte}{If \sQuote{exAnte} equals TRUE then the

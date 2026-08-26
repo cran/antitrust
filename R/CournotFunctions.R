@@ -1,9 +1,6 @@
 #' @title Multi-product Cournot/Stackelberg Calibration and Merger Simulation With Linear or Log-Linear Demand
 #' @name Cournot-Functions
-#' @aliases cournot
-#' Cournot
-#' stackelberg
-#' Stackelberg
+#' @aliases cournot stackelberg
 #' @description Calibrates consumer demand for multiple products using either a
 #' linear or log-linear demand system and then simulates the
 #' prices effect of a merger between two multi-plant firms
@@ -65,7 +62,7 @@
 #' affect any products' marginal cost.
 #' @param quantityStart A length k vector of quantities used as the initial guess
 #' in the nonlinear equation solver. Default is \sQuote{quantities}.
-#' @param control.slopes A list of  \code{\link{optim}}  control parameters
+#' @param control.slopes A list of  \code{\link[stats]{optim}}  control parameters
 #' passed to the calibration routine optimizer
 #' (typically the \code{calcSlopes} method).
 #' @param control.equ A list of  \code{\link[BB]{BBsolve}} control parameters

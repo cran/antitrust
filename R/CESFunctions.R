@@ -1,8 +1,6 @@
 #' @title (Nested) Constant Elasticity of Substitution Demand Calibration and Merger Simulation
 #' @name CES-Functions
-#' @aliases ces
-#' ces.alm
-#' ces.nests
+#' @aliases ces ces.alm ces.nests ces.cournot ces.cournot.alm
 #'
 #' @description Calibrates consumer demand using (Nested) Constant Elasticity of
 #' Substitution (CES) and then simulates the price effect of a merger between two firms
@@ -57,8 +55,10 @@
 #' draws with the appropriate restrictions are employed.
 #' @param labels A k-length vector of labels. Default is "Prod#", where
 #' \sQuote{#} is a number between 1 and the length of \sQuote{prices}.
-#' @param control.slopes A list of  \code{\link{optim}}  control parameters passed to the
+#' @param control.slopes A list of  \code{\link[stats]{optim}}  control parameters passed to the
 #' calibration routine optimizer (typically the \code{calcSlopes} method).
+#' @param weights A length k vector of non-negative product weights used in
+#' minimum-distance calibration. Default is \code{rep(1, length(shares))}.
 #' @param control.equ A list of  \code{\link[BB]{BBsolve}} control parameters passed
 #' to the non-linear equation solver (typically the \code{calcPrices} method).
 #' @param ... Additional options to feed to the \code{\link[BB]{BBsolve}}
@@ -124,272 +124,553 @@
 #' ## and that total beer expenditure in US is 1e9
 #' ## Source: Epstein/Rubenfeld 2004, pg 80
 #'
-#' prodNames <- c("BUD","OLD STYLE","MILLER","MILLER-LITE","OTHER-LITE","OTHER-REG")
-#' ownerPre <-c("BUD","OLD STYLE","MILLER","MILLER","OTHER-LITE","OTHER-REG")
-#' ownerPost <-c("BUD","BUD","MILLER","MILLER","OTHER-LITE","OTHER-REG")
-#' nests <- c("R","R","R","L","L","R")
+#' prodNames <- c("BUD", "OLD STYLE", "MILLER", "MILLER-LITE", "OTHER-LITE", "OTHER-REG")
+#' ownerPre <- c("BUD", "OLD STYLE", "MILLER", "MILLER", "OTHER-LITE", "OTHER-REG")
+#' ownerPost <- c("BUD", "BUD", "MILLER", "MILLER", "OTHER-LITE", "OTHER-REG")
+#' nests <- c("R", "R", "R", "L", "L", "R")
 #'
-#' price    <- c(.0441,.0328,.0409,.0396,.0387,.0497)
-#' shares   <- c(.071,.137,.251,.179,.093,.269)
-#' margins  <- c(.3830,.5515,.5421,.5557,.4453,.3769)
+#' price <- c(.0441, .0328, .0409, .0396, .0387, .0497)
+#' shares <- c(.071, .137, .251, .179, .093, .269)
+#' margins <- c(.3830, .5515, .5421, .5557, .4453, .3769)
 #'
 #' names(price) <-
 #'   names(shares) <-
 #'   names(margins) <-
 #'   prodNames
 #'
-#' result.ces <-ces(price,shares,margins,ownerPre=ownerPre,ownerPost=ownerPost,
-#'                  labels=prodNames)
+#' result.ces <- ces(price, shares, margins,
+#'   ownerPre = ownerPre, ownerPost = ownerPost,
+#'   labels = prodNames
+#' )
 #'
-#' print(result.ces)           # return predicted price change
-#' summary(result.ces)         # summarize merger simulation
+#' print(result.ces) # return predicted price change
+#' summary(result.ces) # summarize merger simulation
 #'
-#' elast(result.ces,TRUE)      # returns premerger elasticities
-#' elast(result.ces,FALSE)     # returns postmerger elasticities
+#' elast(result.ces, TRUE) # returns premerger elasticities
+#' elast(result.ces, FALSE) # returns postmerger elasticities
 #'
-#' diversion(result.ces,TRUE)  # return premerger diversion ratios
-#' diversion(result.ces,FALSE) # return postmerger diversion ratios
+#' diversion(result.ces, TRUE) # return premerger diversion ratios
+#' diversion(result.ces, FALSE) # return postmerger diversion ratios
 #'
-#' cmcr(result.ces)            #calculate compensating marginal cost reduction
-#' upp(result.ces)             #calculate Upwards Pricing Pressure Index
+#' cmcr(result.ces) # calculate compensating marginal cost reduction
+#' upp(result.ces) # calculate Upwards Pricing Pressure Index
 #'
-#' CV(result.ces)              #calculate compensating variation as a percent of
-#' #representative consumer income
+#' CV(result.ces) # calculate compensating variation as a percent of
+#' # representative consumer income
 #'
 #' ## Implement the Hypothetical Monopolist Test
 #' ## for BUD and OLD STYLE using a 5\% SSNIP
 #'
-#' HypoMonTest(result.ces,prodIndex=1:2)
+#' HypoMonTest(result.ces, prodIndex = 1:2)
 #'
 #'
 #' ## Get a detailed description of the 'CES' class slots
 #' showClass("CES")
 #'
 #' ## Show all methods attached to the 'CES' Class
-#' showMethods(classes="CES")
+#' showMethods(classes = "CES")
 #'
 #' ## Show which class have their own 'elast' method
 #' showMethods("elast")
 #'
 #' ## Show the method definition for 'elast' and Class 'CES'
-#' getMethod("elast","CES")
+#' getMethod("elast", "CES")
 #'
 #' @include BertrandFunctions.R
 NULL
 
-#'@rdname CES-Functions
-#'@export
-ces <- function(prices,shares,margins,  diversions,
-                ownerPre,ownerPost,
-                output=TRUE,
-                normIndex=ifelse(sum(shares)<1,NA,1),
-                mktElast=NA_real_,
+#' @rdname CES-Functions
+#' @export
+ces <- function(prices, shares, margins, diversions,
+                ownerPre, ownerPost,
+                output = TRUE,
+                weights = rep(1, length(shares)),
+                normIndex = ifelse(sum(shares) < 1, NA, 1),
+                mktElast = NA_real_,
                 insideSize = NA_real_,
-                mcDelta=rep(0,length(prices)),
-                subset=rep(TRUE,length(prices)),
-                priceOutside=1,
+                mcDelta = rep(0, length(prices)),
+                subset = rep(TRUE, length(prices)),
+                priceOutside = 1,
                 priceStart = prices,
-                isMax=FALSE,
+                isMax = FALSE,
                 control.slopes,
                 control.equ,
-                labels=paste("Prod",1:length(prices),sep=""),
-                ...
-){
-
-
-  if(missing(diversions)){diversions <- matrix(NA,nrow=length(shares),ncol=length(shares))}
+                labels = paste("Prod", 1:length(prices), sep = ""),
+                ...) {
+  if (missing(diversions)) {
+    diversions <- matrix(NA, nrow = length(shares), ncol = length(shares))
+  }
 
   ## Create CES  container to store relevant data
-  result <- new("CES",prices=prices, shares=shares, margins=margins, 
-                diversion=diversions,
-                normIndex=normIndex,
-                mcDelta=mcDelta,
-                mktElast=mktElast,
-                insideSize = insideSize,
-                subset=subset,
-                priceOutside=priceOutside,
-                ownerPre=ownerPre,
-                ownerPost=ownerPost,
-                output=output,
-                priceStart=priceStart,
-                shareInside= sum(shares),labels=labels)
+  result <- new("CES",
+    prices = prices, shares = shares, margins = margins,
+    diversion = diversions,
+    normIndex = normIndex,
+    mcDelta = mcDelta,
+    mktElast = mktElast,
+    insideSize = insideSize,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    output = output,
+    priceStart = priceStart,
+    shareInside = sum(shares), labels = labels
+  )
 
-  if(!missing(control.slopes)){
+  if (!missing(control.slopes)) {
     result@control.slopes <- control.slopes
   }
-  if(!missing(control.equ)){
+  if (!missing(control.equ)) {
     result@control.equ <- control.equ
   }
 
   ## Convert ownership vectors to ownership matrices
-  result@ownerPre  <- ownerToMatrix(result,TRUE)
-  result@ownerPost <- ownerToMatrix(result,FALSE)
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
 
   ## Calculate Demand Slope Coefficients
   result <- calcSlopes(result)
 
   ## Calculate marginal cost
-  result@mcPre <-  calcMC(result,TRUE)
-  result@mcPost <- calcMC(result,FALSE)
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
 
 
   ## Solve Non-Linear System for Price Changes
-  result@pricePre  <- calcPrices(result,preMerger=TRUE,isMax=isMax,...)
-  result@pricePost <- calcPrices(result,preMerger=FALSE,isMax=isMax,subset=subset,...)
+  result@pricePre <- calcPrices(result, preMerger = TRUE, isMax = isMax, ...)
+  result@pricePost <- calcPrices(result, preMerger = FALSE, isMax = isMax, ...)
 
   return(result)
-
 }
 
 
-#'@rdname CES-Functions
-#'@export
-ces.alm <- function(prices,shares,margins,
-                    ownerPre,ownerPost,
+#' @rdname CES-Functions
+#' @export
+ces.alm <- function(prices, shares, margins,
+                    ownerPre, ownerPost,
                     mktElast = NA_real_,
                     insideSize = NA_real_,
-                    mcDelta=rep(0,length(prices)),
-                    subset=rep(TRUE,length(prices)),
-                    priceOutside=1,
+                    output = TRUE,
+                    weights = rep(1, length(shares)),
+                    mcDelta = rep(0, length(prices)),
+                    subset = rep(TRUE, length(prices)),
+                    priceOutside = 1,
                     priceStart = prices,
-                    isMax=FALSE,
+                    isMax = FALSE,
                     parmsStart,
                     control.slopes,
                     control.equ,
-                    labels=paste("Prod",1:length(prices),sep=""),
-                    ...
-){
-
-
-  if(missing(parmsStart)){
-    parmsStart <- rep(.1,2)
+                    labels = paste("Prod", 1:length(prices), sep = ""),
+                    ...) {
+  if (missing(parmsStart)) {
+    parmsStart <- rep(.1, 2)
     nm <- which(!is.na(margins))[1]
-    parmsStart[1] <- 1/(margins[nm]*(1-shares[nm])) - shares[nm]/(1-shares[nm]) #ballpark gamma for starting values
+    ## CES Bertrand margin: m = 1/(gamma*(1-s) + s), so gamma = (1/m - s)/(1-s)
+    ## This formula is the same for both output and input markets
+    parmsStart[1] <- 1 / (margins[nm] * (1 - shares[nm])) - shares[nm] / (1 - shares[nm])
+    ## For input markets, clamp gamma below singularity for all firms
+    ## Singularity at gamma = -s_eff/(1-s_eff) where s_eff = s*(1-sOut)
+    if (!output) {
+      s_eff <- shares * (1 - parmsStart[2])
+      min_gamma <- max(-s_eff / (1 - s_eff))
+      parmsStart[1] <- min(parmsStart[1], min_gamma - 0.01)
+    }
   }
-
 
 
   ## Create CES  container to store relevant data
-  result <- new("CESALM",prices=prices, shares=shares,
-                margins=margins,
-                ownerPre=ownerPre,
-                ownerPost=ownerPost,
-                mktElast = mktElast,
-                insideSize = insideSize,
-                mcDelta=mcDelta,
-                subset=subset,
-                priceOutside=priceOutside,
-                priceStart=priceStart,
-                shareInside=ifelse(isTRUE(all.equal(sum(shares),1,check.names=FALSE,tolerance=1e-3)),1,sum(shares)),
-                parmsStart=parmsStart,
-                labels=labels)
+  result <- new("CESALM",
+    prices = prices, shares = shares,
+    margins = margins,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    mktElast = mktElast,
+    insideSize = insideSize,
+    output = output,
+    mcDelta = mcDelta,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    priceStart = priceStart,
+    shareInside = ifelse(isTRUE(all.equal(sum(shares), 1, check.names = FALSE, tolerance = 1e-3)), 1, sum(shares)),
+    parmsStart = parmsStart,
+    labels = labels
+  )
 
 
-
-  if(!missing(control.slopes)){
+  if (!missing(control.slopes)) {
     result@control.slopes <- control.slopes
   }
-  if(!missing(control.equ)){
+  if (!missing(control.equ)) {
     result@control.equ <- control.equ
   }
 
   ## Convert ownership vectors to ownership matrices
-  result@ownerPre  <- ownerToMatrix(result,TRUE)
-  result@ownerPost <- ownerToMatrix(result,FALSE)
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
 
   ## Calculate Demand Slope Coefficients
   result <- calcSlopes(result)
 
   ## Calculate marginal cost
-  result@mcPre <-  calcMC(result,TRUE)
-  result@mcPost <- calcMC(result,FALSE)
-
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
 
 
   ## Solve Non-Linear System for Price Changes
-  result@pricePre  <- calcPrices(result,preMerger=TRUE,isMax=isMax,...)
-  result@pricePost <- calcPrices(result,preMerger=FALSE,isMax=isMax,subset=subset,...)
+  result@pricePre <- calcPrices(result, preMerger = TRUE, isMax = isMax, ...)
+  result@pricePost <- calcPrices(result, preMerger = FALSE, isMax = isMax, ...)
 
   return(result)
-
 }
 
 
-#'@rdname CES-Functions
-#'@export
-ces.nests <- function(prices,shares,margins,
-                      ownerPre,ownerPost,
-                      nests=rep(1,length(shares)),
-                      normIndex=ifelse(sum(shares) < 1,NA,1),
+#' @rdname CES-Functions
+#' @export
+ces.nests <- function(prices, shares, margins,
+                      ownerPre, ownerPost,
+                      nests = rep(1, length(shares)),
+                      normIndex = ifelse(sum(shares) < 1, NA, 1),
                       insideSize = NA_real_,
-                      mcDelta=rep(0,length(prices)),
-                      subset=rep(TRUE,length(prices)),
-                      priceOutside=1,
+                      weights = rep(1, length(shares)),
+                      mcDelta = rep(0, length(prices)),
+                      subset = rep(TRUE, length(prices)),
+                      priceOutside = 1,
                       priceStart = prices,
-                      isMax=FALSE,
+                      isMax = FALSE,
                       constraint = TRUE,
                       parmsStart,
                       control.slopes,
                       control.equ,
-                      labels=paste("Prod",1:length(prices),sep=""),
-                      ...
-){
+                      labels = paste("Prod", 1:length(prices), sep = ""),
+                      ...) {
+  nests <- factor(nests, levels = unique(nests))
 
 
-
-  nests <- factor(nests,levels=unique(nests))
-
-
-  if(missing(parmsStart)){
+  if (missing(parmsStart)) {
     nNests <- nlevels(nests)
-    parmsStart <- cumsum(runif(nNests+1,1,1.5)) # parameter values are assumed to be greater than 1
+    parmsStart <- cumsum(runif(nNests + 1, 1, 1.5)) # parameter values are assumed to be greater than 1
 
-    if(constraint){parmsStart <- parmsStart[1:2]}
+    if (constraint) {
+      parmsStart <- parmsStart[1:2]
+    }
   }
 
   ## Create CESNests  container to store relevant data
-  result <- new("CESNests",prices=prices, shares=shares,margins=margins,
-                mcDelta=mcDelta,
-                insideSize = insideSize,
-                subset=subset,
-                priceOutside=priceOutside,
-                ownerPre=ownerPre,
-                ownerPost=ownerPost,
-                nests=nests,
-                normIndex=normIndex,
-                parmsStart=parmsStart,
-                priceStart=priceStart,
-                constraint=constraint,
-                shareInside=sum(shares),labels=labels)
+  result <- new("CESNests",
+    prices = prices, shares = shares, margins = margins,
+    mcDelta = mcDelta,
+    insideSize = insideSize,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    nests = nests,
+    normIndex = normIndex,
+    parmsStart = parmsStart,
+    priceStart = priceStart,
+    constraint = constraint,
+    shareInside = sum(shares), labels = labels
+  )
 
 
-  if(!missing(control.slopes)){
+  if (!missing(control.slopes)) {
     result@control.slopes <- control.slopes
   }
-  if(!missing(control.equ)){
+  if (!missing(control.equ)) {
     result@control.equ <- control.equ
   }
 
   ## Convert ownership vectors to ownership matrices
-  result@ownerPre  <- ownerToMatrix(result,TRUE)
-  result@ownerPost <- ownerToMatrix(result,FALSE)
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
 
   ## Calculate Demand Slope Coefficients
   result <- calcSlopes(result)
 
   ## Calculate marginal cost
-  result@mcPre <-  calcMC(result,TRUE)
-  result@mcPost <- calcMC(result,FALSE)
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
 
   ## Solve Non-Linear System for Price Changes
-  result@pricePre  <- calcPrices(result,preMerger=TRUE,isMax=isMax,...)
-  result@pricePost <- calcPrices(result,preMerger=FALSE,isMax=isMax,subset=subset,...)
+  result@pricePre <- calcPrices(result, preMerger = TRUE, isMax = isMax, ...)
+  result@pricePost <- calcPrices(result, preMerger = FALSE, isMax = isMax, ...)
 
 
   return(result)
-
 }
 
 
+#' @rdname CES-Functions
+#' @export
+ces.cournot <- function(prices, shares, margins, diversions,
+                        ownerPre, ownerPost,
+                        output = TRUE,
+                        weights = rep(1, length(shares)),
+                        normIndex = ifelse(sum(shares) < 1, NA, 1),
+                        mktElast = NA_real_,
+                        insideSize = NA_real_,
+                        mcDelta = rep(0, length(prices)),
+                        subset = rep(TRUE, length(prices)),
+                        priceOutside = 1,
+                        priceStart = prices,
+                        isMax = FALSE,
+                        control.slopes,
+                        control.equ,
+                        labels = paste("Prod", 1:length(prices), sep = ""),
+                        ...) {
+  if (missing(diversions)) {
+    diversions <- matrix(NA, nrow = length(shares), ncol = length(shares))
+  }
+
+  ## Create CESCournot container to store relevant data
+  result <- new("CESCournot",
+    prices = prices, shares = shares, margins = margins,
+    diversion = diversions,
+    normIndex = normIndex,
+    mcDelta = mcDelta,
+    mktElast = mktElast,
+    insideSize = insideSize,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    output = output,
+    priceStart = priceStart,
+    shareInside = sum(shares), labels = labels
+  )
+
+  if (!missing(control.slopes)) {
+    result@control.slopes <- control.slopes
+  }
+  if (!missing(control.equ)) {
+    result@control.equ <- control.equ
+  }
+
+  ## Convert ownership vectors to ownership matrices
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
+
+  ## Calculate Demand Slope Coefficients
+  result <- calcSlopes(result)
+
+  ## Calculate marginal cost
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
+
+  ## Solve Non-Linear System for Price Changes
+  result@pricePre <- calcPrices(result, preMerger = TRUE, isMax = isMax, ...)
+  result@pricePost <- calcPrices(result, preMerger = FALSE, isMax = isMax, ...)
+
+  return(result)
+}
 
 
+#' @rdname CES-Functions
+#' @export
+ces.cournot.alm <- function(prices, shares, margins,
+                            ownerPre, ownerPost,
+                            mktElast = NA_real_,
+                            insideSize = NA_real_,
+                            output = TRUE,
+                            weights = rep(1, length(shares)),
+                            mcDelta = rep(0, length(prices)),
+                            subset = rep(TRUE, length(prices)),
+                            priceOutside = 1,
+                            priceStart = prices,
+                            isMax = FALSE,
+                            parmsStart,
+                            control.slopes,
+                            control.equ,
+                            labels = paste("Prod", 1:length(prices), sep = ""),
+                            ...) {
+  if (missing(parmsStart)) {
+    parmsStart <- rep(.1, 2)
+    nm <- which(!is.na(margins))[1]
+    ## CES Cournot margin starting value, same formula for output and input
+    parmsStart[1] <- 1 / (margins[nm] * (1 - shares[nm])) - shares[nm] / (1 - shares[nm])
+    ## For input markets, clamp gamma below singularity for all firms
+    if (!output) {
+      s_eff <- shares * (1 - parmsStart[2])
+      min_gamma <- max(-s_eff / (1 - s_eff))
+      parmsStart[1] <- min(parmsStart[1], min_gamma - 0.01)
+    }
+  }
+
+
+  ## Create CESCournotALM container to store relevant data
+  result <- new("CESCournotALM",
+    prices = prices, shares = shares,
+    margins = margins,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    mktElast = mktElast,
+    insideSize = insideSize,
+    output = output,
+    mcDelta = mcDelta,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    priceStart = priceStart,
+    shareInside = ifelse(isTRUE(all.equal(sum(shares), 1, check.names = FALSE, tolerance = 1e-3)), 1, sum(shares)),
+    parmsStart = parmsStart,
+    labels = labels
+  )
+
+
+  if (!missing(control.slopes)) {
+    result@control.slopes <- control.slopes
+  }
+  if (!missing(control.equ)) {
+    result@control.equ <- control.equ
+  }
+
+  ## Convert ownership vectors to ownership matrices
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
+
+  ## Calculate Demand Slope Coefficients
+  result <- calcSlopes(result)
+
+  ## Calculate marginal cost
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
+
+  ## Solve Non-Linear System for Price Changes
+  result@pricePre <- calcPrices(result, preMerger = TRUE, isMax = isMax, ...)
+  result@pricePost <- calcPrices(result, preMerger = FALSE, isMax = isMax, ...)
+
+  return(result)
+}
+
+
+#' @rdname Auction2ndLogit-Functions
+#' @export
+auction2nd.ces <- function(prices, shares, margins,
+                           ownerPre, ownerPost,
+                           output = TRUE,
+                           weights = rep(1, length(shares)),
+                           normIndex = ifelse(isTRUE(all.equal(sum(shares), 1, check.names = FALSE)), 1, NA),
+                           mcDelta = rep(0, length(prices)),
+                           subset = rep(TRUE, length(prices)),
+                           insideSize = NA_real_,
+                           priceOutside = 1,
+                           priceStart = prices,
+                           control.slopes,
+                           labels = paste("Prod", 1:length(prices), sep = "")) {
+  ## Create Auction2ndCES container to store relevant data
+  result <- new("Auction2ndCES",
+    prices = prices, shares = shares,
+    margins = margins,
+    normIndex = normIndex,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    insideSize = insideSize,
+    output = output,
+    mcDelta = mcDelta,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    priceStart = priceStart,
+    shareInside = ifelse(isTRUE(all.equal(sum(shares), 1, check.names = FALSE, tolerance = 1e-3)), 1, sum(shares)),
+    labels = labels
+  )
+
+  if (!missing(control.slopes)) {
+    result@control.slopes <- control.slopes
+  }
+
+  ## Convert ownership vectors to ownership matrices
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
+
+  ## Calculate Demand Slope Coefficients
+  result <- calcSlopes(result)
+
+  ## Calculate marginal cost
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
+
+  ## Solve Non-Linear System for Price Changes
+  result@pricePre <- calcPrices(result, preMerger = TRUE)
+  result@pricePost <- calcPrices(result, preMerger = FALSE)
+
+  return(result)
+}
+
+
+#' @rdname Auction2ndLogit-Functions
+#' @export
+auction2nd.ces.alm <- function(prices, shares, margins,
+                               ownerPre, ownerPost,
+                               mktElast = NA_real_,
+                               insideSize = NA_real_,
+                               output = TRUE,
+                               weights = rep(1, length(shares)),
+                               mcDelta = rep(0, length(prices)),
+                               subset = rep(TRUE, length(prices)),
+                               priceOutside = 1,
+                               priceStart = prices,
+                               parmsStart,
+                               control.slopes,
+                               labels = paste("Prod", 1:length(prices), sep = "")) {
+  if (missing(parmsStart)) {
+    parmsStart <- rep(.1, 2)
+    nm <- which(!is.na(margins))[1]
+    if (output) {
+      parmsStart[1] <- 1 / (margins[nm] * (1 - shares[nm])) - shares[nm] / (1 - shares[nm])
+    } else {
+      parmsStart[1] <- 1 / (1 + margins[nm] * (1 - shares[nm]) / shares[nm])
+    }
+  }
+
+
+  if (missing(prices)) {
+    prices <- rep(NA_integer_, length(shares))
+  }
+
+
+  ## Create Auction2ndCESALM container to store relevant data
+  result <- new("Auction2ndCESALM",
+    prices = prices, shares = shares,
+    margins = margins,
+    ownerPre = ownerPre,
+    ownerPost = ownerPost,
+    mktElast = mktElast,
+    insideSize = insideSize,
+    mcDelta = mcDelta,
+    subset = subset,
+    weights = weights,
+    priceOutside = priceOutside,
+    priceStart = priceStart,
+    output = output,
+    shareInside = ifelse(isTRUE(all.equal(sum(shares), 1, check.names = FALSE, tolerance = 1e-3)), 1, sum(shares)),
+    parmsStart = parmsStart,
+    labels = labels
+  )
+
+  if (!missing(control.slopes)) {
+    result@control.slopes <- control.slopes
+  }
+
+  ## Convert ownership vectors to ownership matrices
+  result@ownerPre <- ownerToMatrix(result, TRUE)
+  result@ownerPost <- ownerToMatrix(result, FALSE)
+
+  ## Calculate Demand Slope Coefficients
+  result <- calcSlopes(result)
+
+  ## Calculate marginal cost
+  result@mcPre <- calcMC(result, TRUE)
+  result@mcPost <- calcMC(result, FALSE)
+
+  ## Solve Non-Linear System for Price Changes
+  result@pricePre <- calcPrices(result, preMerger = TRUE)
+  result@pricePost <- calcPrices(result, preMerger = FALSE)
+
+  return(result)
+}

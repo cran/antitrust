@@ -192,7 +192,28 @@ setMethod(
     }
 
 
-    bestParms <- optim(parmStart, minDemand, method = "L-BFGS-B", lower = lowerB, upper = upperB)$par
+    ## The calibration objective divides by costs and inverse-demand slopes.
+    ## Zero bounds therefore let a finite-difference step evaluate Inf. Keep
+    ## those bounds inside the feasible domain, relative to the start's units,
+    ## and scale the optimizer so changing quantity units does not destabilize
+    ## otherwise identical markets. The calibration residuals are unchanged.
+    if (noCosts) {
+      lowerB[seq_len(nplants)] <- sqrt(.Machine$double.eps) * abs(capStart)
+    }
+    slope_index <- length(parmStart) - nprods + seq_len(nprods)
+    slope_floor <- sqrt(.Machine$double.eps) * abs(bStart)
+    if (output) {
+      upperB[slope_index] <- -slope_floor
+    } else {
+      lowerB[slope_index] <- slope_floor
+    }
+    bestParms <- optim(
+      parmStart, minDemand, method = "L-BFGS-B", lower = lowerB, upper = upperB,
+      control = list(
+        parscale = ifelse(parmStart == 0, 1, abs(parmStart)),
+        ndeps = rep(1e-6, length(parmStart)), maxit = 1000
+      )
+    )$par
 
     if (isTRUE(all.equal(bestParms[1:nplants], rep(0, nplants), check.names = FALSE))) {
       warning("Some plant-level cost parameters are close to 0.")
@@ -492,22 +513,43 @@ setMethod(
       bKnown <- -quantities[k] / (prices[k] * margins[k])
       bStart <- bKnown * diversion[k, ] / diversion[, k]
 
-      ## change starting guess to ensure that it satisfies constraints
-      mltplyr <- 1.01 # increase starting guess by 1%
-      isneg <- as.vector(t(diversion) %*% bStart < 0)
-
-      while (any(isneg)) {
-        bStart[!isneg] <- bStart[!isneg] * mltplyr
-        mltplyr <- mltplyr + .01 # decrement by 1%
-
-        isneg <- as.vector(t(diversion) %*% bStart < 0)
-
-        if (any(is.na(isneg))) {
-          stop("'calcSlopes' cannot find initial values that satisfy symmetry constraints using supplied data. Consider setting 'symmetry' equal to FALSE.")
+      ## `constrOptim()` requires a strictly interior starting point.  For a
+      ## complete diversion matrix the old component-wise repair loop could
+      ## never reach the interior (and could run forever): its updates moved
+      ## the already-violating components in the wrong direction.  Construct a
+      ## positive diagonal magnitude from a damped Perron system instead.  The
+      ## small diagonal slack below is only used for the numerical inequality;
+      ## the economic objective continues to use the supplied diversion data.
+      diversion.off <- diversion
+      diag(diversion.off) <- 0
+      damping <- 1e-6
+      bMagnitude <- try(
+        solve(diag(nprod) - (1 - damping) * t(diversion.off), rep(1, nprod)),
+        silent = TRUE
+      )
+      if (inherits(bMagnitude, "try-error") ||
+        any(!is.finite(bMagnitude)) || any(bMagnitude <= 0)) {
+        eig <- try(eigen(t(diversion.off), only.values = FALSE), silent = TRUE)
+        if (!inherits(eig, "try-error")) {
+          bMagnitude <- Re(eig$vectors[, which.max(Re(eig$values))])
+          bMagnitude <- abs(bMagnitude)
         }
       }
+      if (inherits(bMagnitude, "try-error") ||
+        any(!is.finite(bMagnitude)) || any(bMagnitude <= 0)) {
+        stop("'calcSlopes' cannot find a strictly feasible symmetric-demand starting point from the supplied diversions. Consider setting 'symmetry' equal to FALSE.")
+      }
 
-      bStart <- -diversion * bStart
+      bDiagStart <- -abs(bKnown) * bMagnitude / bMagnitude[k]
+      constraint.diversion <- diversion
+      diag(constraint.diversion) <- diag(constraint.diversion) - 1e-5
+      if (any(!is.finite(t(constraint.diversion) %*% bDiagStart) |
+        t(constraint.diversion) %*% bDiagStart <= 0)) {
+        stop("'calcSlopes' cannot find a strictly feasible symmetric-demand starting point from the supplied diversions. Consider setting 'symmetry' equal to FALSE.")
+      }
+
+      bStart <- -sweep(diversion, 2, bDiagStart, "*")
+      diag(bStart) <- bDiagStart
       parmStart <- c(diag(bStart), bStart[upper.tri(bStart, diag = FALSE)])
 
 
@@ -515,7 +557,7 @@ setMethod(
       ## constrain off-diagonal elements to be non-negative.
 
       ui <- diag(length(parmStart))
-      ui[1:nprod, 1:nprod] <- t(diversion)
+      ui[1:nprod, 1:nprod] <- t(constraint.diversion)
 
       ci <- rep(0, length(parmStart))
 
@@ -683,7 +725,6 @@ setMethod(
     if (is.null(sigma)) sigma <- 0
 
     # Get demographic parameters
-    nDraws <- object@nDraws
     piDemog <- object@slopes$piDemog
     if (is.null(piDemog)) piDemog <- numeric(0)
     nDemog <- object@slopes$nDemog
@@ -703,83 +744,72 @@ setMethod(
     # Check if meanval is already provided
     deltaProvided <- "meanval" %in% names(object@slopes) && !is.null(object@slopes$meanval)
 
-    # Check if draws already exist
-    drawsExist <- "consDraws" %in% names(object@slopes) && !is.null(object@slopes$consDraws)
+    ## Obtain consumer integration points and normalized weights from the
+    ## shared abstraction.  The object stores
+    ## the selected rule and draws for later demand and welfare calculations.
+    integration <- .blp_object_integration(object, legacy_default = "auto")
+    consDraws <- integration$draws
+    drawWeights <- integration$weights
+    nDraws <- length(drawWeights)
 
-    if (drawsExist) {
-      consDraws <- object@slopes$consDraws
-      demogDraws <- object@slopes$demogDraws
-    } else {
-      # Generate consumer draws
-      consDraws <- rnorm(nDraws)
-
-      # Generate demographic draws
-      if (nDemog > 0) {
-        # Check if market-specific demographic distribution is provided
-        demogMean <- object@slopes$demogMean
-        demogCov <- object@slopes$demogCov
-
-        if (!is.null(demogMean) && !is.null(demogCov)) {
-          # Sample from actual market distribution using multivariate normal
-          # Sample from N(demogMean, demogCov) using Cholesky decomposition
-          # Avoid MASS dependency: X = mu + chol(Sigma) * Z where Z ~ N(0,I)
-          demogCov_chol <- tryCatch(
-            {
-              chol(demogCov)
-            },
-            error = function(e) {
-              stop("demogCov must be positive definite for sampling. Error: ", e$message)
-            }
-          )
-
-          # Generate standard normal draws
-          z_draws <- matrix(rnorm(nDraws * nDemog), nrow = nDraws, ncol = nDemog)
-
-          # Transform: X = mu + Z * chol(Sigma)^T
-          demogDraws <- sweep(z_draws %*% t(demogCov_chol), 2, demogMean, "+")
-
-          if (nDemog == 1) {
-            demogDraws <- matrix(demogDraws, ncol = 1)
-          }
-        } else {
-          # Legacy behavior: sample from standard normal
-          demogDraws <- matrix(rnorm(nDraws * nDemog), nrow = nDraws, ncol = nDemog)
-        }
-      } else {
-        demogDraws <- matrix(0, nrow = nDraws, ncol = 0)
+    stored_demog <- object@slopes$demogDraws
+    stored_char <- object@slopes$charDraws
+    if (isTRUE(object@slopes$legacyVectorIntegration)) {
+      if (nDemog > 0L && is.null(stored_demog)) {
+        demog_mean <- object@slopes$demogMean
+        if (is.null(demog_mean)) demog_mean <- rep(0, nDemog)
+        demog_cov <- object@slopes$demogCov
+        if (is.null(demog_cov)) demog_cov <- diag(nDemog)
+        demog_chol <- tryCatch(chol(demog_cov), error = function(e)
+          stop("demogCov must be positive definite: ", e$message))
+        stored_demog <- sweep(matrix(rnorm(nDraws * nDemog),
+                                     nrow = nDraws) %*% demog_chol,
+                              2L, demog_mean, "+")
       }
     }
-
-    # Compute individual-specific price coefficients
-    alphas <- alphaMean + sigma * consDraws
-    if (nDemog > 0 && length(piDemog) > 0) {
-      # Apply demographic coefficients
-      # If demogMean=0, data is demeaned; if demogMean!=0, data is raw
-      # Either way, piDemog is applied to (demogDraws - demogMean)
-      demogMean <- object@slopes$demogMean
-      if (is.null(demogMean)) demogMean <- rep(0, nDemog)
-
-      demogDraws_centered <- sweep(demogDraws, 2, demogMean, "-")
-      alphas <- alphas + as.vector(demogDraws_centered %*% piDemog)
+    ## Serialized master objects stored char_random but not its underlying
+    ## normal draws. Recalibration historically resampled those factors.
+    factor_order <- integration$factorOrder
+    if (is.null(factor_order)) factor_order <- character(0)
+    has_joint_char_factor <- any(startsWith(factor_order, "char"))
+    if (hasChar && !is.null(sigmaChar) && is.null(stored_char) &&
+        !has_joint_char_factor) {
+      stored_char <- matrix(rnorm(nDraws * nChar),
+                            nrow = nDraws, ncol = nChar)
     }
 
-    # Ensure correct sign for alphas based on market type
+    materialized <- .blp_materialize_draws(
+      integration = integration, alphaMean = alphaMean, sigma = sigma,
+      nDemog = nDemog, piDemog = piDemog,
+      demogMean = object@slopes$demogMean,
+      demogCov = object@slopes$demogCov,
+      prodChar = prodChar, sigmaChar = object@slopes$sigmaChar,
+      pi = object@slopes$pi, output = object@output,
+      storedDemogDraws = stored_demog,
+      storedCharDraws = stored_char
+    )
+    consDraws <- materialized$consDraws
+    drawWeights <- materialized$weights
+    nDraws <- length(drawWeights)
+    demogDraws <- materialized$demogDraws
+    alphas <- materialized$alphas
+    charDraws <- materialized$charDraws
+    char_random <- materialized$char_random
+
+    # .blp_materialize_draws() already clips any wrong-sign alphas to a
+    # small epsilon of the correct sign before returning (see
+    # BLPIntegration.R); alphas here are already the clipped values. This
+    # diagnostic reports the pre-clip wrong-sign count/mass.
     output <- object@output
-    expectedSign <- ifelse(output, -1, 1)
-    wrongSigns <- if (expectedSign > 0) sum(alphas <= 0) else sum(alphas >= 0)
-    if (wrongSigns > 0) {
+    wrongSigns <- materialized$wrongSignCount
+    wrongSignMass <- materialized$wrongSignMass
+    if (!is.null(wrongSignMass) && wrongSignMass > 0) {
       warning(
         wrongSigns, " out of ", length(alphas),
-        " individual price coefficients have wrong sign. ",
-        "Clipping them to enforce correct sign (",
+        " individual price coefficients had the wrong sign before clipping (weighted mass ",
+        format(wrongSignMass, digits = 6), "). They were clipped to enforce correct sign (",
         ifelse(output, "negative", "positive"), ")."
       )
-
-      if (output) {
-        alphas <- pmin(alphas, -1e-2)
-      } else {
-        alphas <- pmax(alphas, 1e-2)
-      }
     }
 
     nprods <- length(shares)
@@ -787,35 +817,6 @@ setMethod(
       idxPrice <- object@priceOutside
     } else {
       idxPrice <- prices[idx]
-    }
-
-    # Generate random coefficients for characteristics (if any)
-    if (hasChar && !is.null(sigmaChar)) {
-      charDraws <- matrix(rnorm(nDraws * nChar), nrow = nDraws, ncol = nChar)
-    } else {
-      charDraws <- NULL
-    }
-
-    # Compute RANDOM DEVIATIONS for characteristics (not mean effects!)
-    # Mean effects (? * X) will be absorbed in delta
-    if (hasChar && ((!is.null(sigmaChar) && !is.null(charDraws)) || (nDemog > 0 && !is.null(pi)))) {
-      # Individual-specific deviations from mean: (?_k * ?_ik + ?_k * D_i)
-      charCoeffs_deviations <- matrix(0, nrow = nDraws, ncol = nChar)
-
-      # Add random coefficient component: ?_k * ?_ik
-      if (!is.null(sigmaChar) && !is.null(charDraws)) {
-        charCoeffs_deviations <- sweep(charDraws, 2, sigmaChar, "*")
-      }
-
-      # Add demographic interactions: ?_k * D_i
-      if (nDemog > 0 && !is.null(pi)) {
-        charCoeffs_deviations <- charCoeffs_deviations + demogDraws %*% pi
-      }
-
-      # Compute random utility deviations: (?_k * ?_ik + ?_k * D_i) * X_jk
-      char_random <- charCoeffs_deviations %*% t(prodChar) # nDraws x k
-    } else {
-      char_random <- matrix(0, nrow = nDraws, ncol = nprods)
     }
 
     if (deltaProvided) {
@@ -852,7 +853,7 @@ setMethod(
         acrossNest <- insideIV / (1 + insideIV)
         shares_draw <- withinNest * acrossNest
 
-        predShares <- colMeans(shares_draw)
+        predShares <- as.vector(crossprod(drawWeights, shares_draw))
 
         # BLP contraction mapping
         return(delta + sigmaNest * (log(shares) - log(predShares)))
@@ -909,9 +910,28 @@ setMethod(
       sigmaNest = sigmaNest,
       piDemog = piDemog,
       nDemog = nDemog,
+      demogMean = if (nDemog > 0L) {
+        if (is.null(object@slopes$demogMean)) rep(0, nDemog) else
+          object@slopes$demogMean
+      } else numeric(0),
+      demogCov = if (nDemog > 0L) {
+        if (is.null(object@slopes$demogCov)) diag(nDemog) else
+          object@slopes$demogCov
+      } else matrix(numeric(0), 0L, 0L),
       alphas = as.numeric(alphas),
       consDraws = consDraws,
-      demogDraws = demogDraws
+      demogDraws = demogDraws,
+      drawWeights = drawWeights,
+      integrationWeights = drawWeights,
+      integrationWeightsNormalized = TRUE,
+      integration = integration$rule,
+      legacyVectorIntegration = object@slopes$legacyVectorIntegration,
+      integrationPoints = integration$integrationPoints,
+      factorOrder = integration$factorOrder,
+      nodesPerAxis = integration$nodesPerAxis,
+      nNodes = if (identical(integration$rule, "gauss-hermite")) {
+        integration$nodesPerAxis
+      } else NULL
     )
 
     # Add characteristic parameters if they exist
@@ -2329,6 +2349,7 @@ setMethod(
     minD <- function(gamma) {
       ## Analytically compute meanval to perfectly fit shares
       meanval <- shares / (prices / idxPrice)^(1 - gamma)
+      if (is.na(idx)) meanval <- meanval / idxShare
 
       predshares <- meanval * (prices / idxPrice)^(1 - gamma)
       predshares <- predshares / (is.na(idx) + sum(predshares))
@@ -2391,6 +2412,7 @@ setMethod(
 
     ## Recover meanval from optimal gamma
     meanval <- shares / (prices / idxPrice)^(1 - minGamma)
+    if (is.na(idx)) meanval <- meanval / idxShare
     if (!is.na(idx)) meanval <- meanval / meanval[idx]
 
     names(meanval) <- object@labels
@@ -2400,6 +2422,111 @@ setMethod(
     object@priceOutside <- idxPrice
     object@mktSize <- insideSize * (1 + alpha)
 
+
+    return(object)
+  }
+)
+
+#' @rdname Params-Methods
+#' @export
+setMethod(
+  f = "calcSlopes",
+  signature = "BargainingCES",
+  definition = function(object) {
+    ownerPre <- object@ownerPre
+    shares <- object@shares
+    margins <- object@margins
+    prices <- object@prices
+    prod_weights <- .product_weights(object)
+    idx <- object@normIndex
+    shareInside <- object@shareInside
+    insideSize <- object@insideSize
+    diversion <- object@diversion
+    mktElast <- object@mktElast
+    output <- object@output
+    barg <- object@bargpowerPre
+
+    shareOut <- 1 - shareInside
+
+    if (shareInside <= 1 && shareInside > 0) {
+      alpha <- 1 / shareInside - 1
+    } else {
+      alpha <- NULL
+    }
+
+    if (is.na(idx)) {
+      idxShare <- 1 - sum(shares)
+      idxPrice <- object@priceOutside
+    } else {
+      idxShare <- shares[idx]
+      idxPrice <- prices[idx]
+    }
+
+    nprods <- length(shares)
+
+    minD <- function(gamma) {
+      meanval <- shares / (prices / idxPrice)^(1 - gamma)
+      if (is.na(idx)) meanval <- meanval / idxShare
+      predshares <- meanval * (prices / idxPrice)^(1 - gamma)
+      predshares <- predshares / (is.na(idx) + sum(predshares))
+
+      elasticity <- (gamma - 1) * matrix(predshares, ncol = nprods, nrow = nprods, byrow = TRUE)
+      diag(elasticity) <- -gamma + diag(elasticity)
+
+      elastInv <- try(solve(t(elasticity) * ownerPre), silent = TRUE)
+      if (any(class(elastInv) == "try-error")) {
+        elastInv <- MASS::ginv(t(elasticity) * ownerPre)
+      }
+
+      outSign <- ifelse(output, -1, 1)
+      marginsCand <- (1 - barg) * outSign * as.vector(elastInv %*% (predshares * diag(ownerPre))) / predshares
+
+      m1 <- prod_weights * ((marginsCand - margins) / prices)
+      if (!is.na(mktElast)) {
+        mktElastCand <- ifelse(output, 1, -1) * ((1 - gamma) * (1 - sum(predshares)) - 1)
+        m2 <- mktElastCand - mktElast
+        measure <- sum(c(m1, m2)^2, na.rm = TRUE)
+      } else {
+        measure <- sum(m1^2, na.rm = TRUE)
+      }
+
+      return(measure)
+    }
+
+    if (output) {
+      lowerG <- 1
+      upperG <- 100
+    } else {
+      min_gamma <- max(-shares / (1 - shares))
+      upperG <- min_gamma - 0.01
+      lowerG <- -20
+    }
+
+    if (!is.na(mktElast)) {
+      if (output) {
+        lowerG <- max(lowerG, -mktElast)
+      } else {
+        upperG <- min(upperG, -mktElast)
+      }
+    }
+
+    minTheta <- optimize(minD, interval = c(lowerG, upperG))
+
+    if (minTheta$objective > 1e-4) {
+      warning("'calcSlopes' optimizer may not have found a good solution. Objective: ", minTheta$objective)
+    }
+
+    minGamma <- minTheta$minimum
+    names(minGamma) <- "Gamma"
+
+    meanval <- shares / (prices / idxPrice)^(1 - minGamma)
+    if (is.na(idx)) meanval <- meanval / idxShare
+    if (!is.na(idx)) meanval <- meanval / meanval[idx]
+    names(meanval) <- object@labels
+
+    object@slopes <- list(alpha = alpha, gamma = minGamma, meanval = meanval)
+    object@priceOutside <- idxPrice
+    object@mktSize <- insideSize * (1 + alpha)
 
     return(object)
   }
@@ -2513,6 +2640,29 @@ setMethod(
     object@priceOutside <- priceOutside
     object@mktSize <- object@insideSize * (1 + object@slopes$alpha)
     return(object)
+  }
+)
+
+#' @rdname Params-Methods
+#' @export
+setMethod(
+  f = "calcSlopes",
+  signature = "BargainingCESALM",
+  definition = function(object) {
+    ## Calibrate the underlying CES demand after removing buyer bargaining power
+    ## from the observed margins.  Invoke the CESALM implementation directly so
+    ## that its two-parameter (gamma, outside-share) optimizer and parmsStart
+    ## handling are retained.
+    scale <- 1 - object@bargpowerPre
+    observed <- !is.na(object@margins)
+    if (any(scale[observed] <= 0)) {
+      stop("Observed margins cannot be calibrated when 'bargpowerPre' equals 1")
+    }
+    observed_margins <- object@margins
+    object@margins[observed] <- object@margins[observed] / scale[observed]
+    object <- methods::selectMethod("calcSlopes", "CESALM")(object)
+    object@margins <- observed_margins
+    object
   }
 )
 
@@ -3550,6 +3700,7 @@ setMethod(
     minD <- function(gamma) {
       ## Analytically compute meanval to perfectly fit shares
       meanval <- shares / (prices / idxPrice)^(1 - gamma)
+      if (is.na(idx)) meanval <- meanval / idxShare
 
       predshares <- meanval * (prices / idxPrice)^(1 - gamma)
       predshares <- predshares / (is.na(idx) + sum(predshares))
@@ -3560,7 +3711,7 @@ setMethod(
       denom <- gamma * (1 + gamma * safe_alpha)
       if (denom == 0) denom <- 1e-10
       outSign <- ifelse(output, 1, -1)
-      marginsCand <- outSign * (1 / gamma - ((gamma - 1) * (1 + safe_alpha) / denom) * firmShares)
+      marginsCand <- outSign * (1 / gamma + ((gamma - 1) * (1 + safe_alpha) / denom) * firmShares)
 
       m1 <- prod_weights * ((marginsCand - margins) / prices)
       if (!is.na(mktElast)) {
@@ -3606,6 +3757,7 @@ setMethod(
 
     ## Recover meanval from optimal gamma
     meanval <- shares / (prices / idxPrice)^(1 - minGamma)
+    if (is.na(idx)) meanval <- meanval / idxShare
     if (!is.na(idx)) meanval <- meanval / meanval[idx]
 
     names(meanval) <- object@labels
@@ -3654,7 +3806,7 @@ setMethod(
       denom <- gamma * (1 + gamma * alpha_cand)
       if (denom == 0) denom <- 1e-10
       outSign <- ifelse(output, 1, -1)
-      marginsCand <- outSign * (1 / gamma - ((gamma - 1) * (1 + alpha_cand) / denom) * firmShares)
+      marginsCand <- outSign * (1 / gamma + ((gamma - 1) * (1 + alpha_cand) / denom) * firmShares)
 
       m1 <- prod_weights * ((marginsCand - margins) / prices)
       m2 <- (mktElast + 1) / (1 - gamma) - sOut
@@ -3805,6 +3957,27 @@ setMethod(
 
 
     return(object)
+  }
+)
+
+#' @rdname Params-Methods
+#' @export
+setMethod(
+  f = "calcSlopes",
+  signature = "Bargaining2ndCES",
+  definition = function(object) {
+    ## Calibrate the underlying auction demand against margins net of bargaining
+    ## power, matching calcMargins,Bargaining2ndCES.
+    scale <- 1 - object@bargpowerPre
+    observed <- !is.na(object@margins)
+    if (any(scale[observed] <= 0)) {
+      stop("Observed margins cannot be calibrated when 'bargpowerPre' equals 1")
+    }
+    observed_margins <- object@margins
+    object@margins[observed] <- object@margins[observed] / scale[observed]
+    object <- methods::selectMethod("calcSlopes", "Auction2ndCES")(object)
+    object@margins <- observed_margins
+    object
   }
 )
 

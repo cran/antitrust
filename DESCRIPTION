@@ -1,8 +1,8 @@
 Package: antitrust
 Type: Package
 Title: Tools for Antitrust Practitioners
-Version: 0.99.33
-Date: 2026-08-25
+Version: 0.99.36
+Date: 2026-12-16
 Authors@R: c(person("Charles", "Taragin", email = "ctaragin+antitrustr@gmail.com",
                   role = c("aut", "cre")),
              person("Michael", "Sandfort",
@@ -14,18 +14,21 @@ Maintainer: Charles Taragin <ctaragin+antitrustr@gmail.com>
 Author: Charles Taragin [aut, cre],
   Michael Sandfort [aut],
   Shlok Goyal [ctb]
-Imports: methods, BB, numDeriv, nleqslv, SQUAREM
-Suggests: MASS, ggplot2, knitr, bookdown, rmarkdown, competitiontoolbox
+Imports: methods, BB, MASS, numDeriv, nleqslv, SQUAREM
+Suggests: ggplot2, knitr, bookdown, rmarkdown, testthat
+VignetteBuilder: knitr, rmarkdown, bookdown
 Encoding: UTF-8
 Description: A collection of tools for antitrust practitioners, including the ability to calibrate different consumer demand systems and simulate the effects of mergers under different competitive regimes.
 URL: https://github.com/luciu5/antitrust
+BugReports: https://github.com/luciu5/antitrust/issues
 License: CC0
 LazyLoad: yes
 Collate: 'AntitrustClasses.R' 'BertrandClasses.R'
-        'BertrandRUMClasses.R' 'AuctionClasses.R' 'BargainingClasses.R'
-        'VerticalClasses.R' 'CournotClasses.R' 'OwnershipMethods.R'
-        'SummaryMethods.R' 'ShowMethods.R' 'AuctionCapMethods.R'
-        'PricesMethods.R' 'CostMethods.R' 'MarginsMethods.R'
+        'BertrandRUMClasses.R' 'PriceLeadershipClasses.R'
+        'AuctionClasses.R' 'BargainingClasses.R' 'VerticalClasses.R'
+        'CournotClasses.R' 'OwnershipMethods.R' 'SummaryMethods.R'
+        'ShowMethods.R' 'AuctionCapMethods.R' 'PricesMethods.R'
+        'CostMethods.R' 'MarginsMethods.R' 'BLPIntegration.R'
         'ParamsMethods.R' 'PriceDeltaMethods.R' 'PSMethods.R'
         'OutputMethods.R' 'PlotMethods.R' 'HypoMonMethods.R'
         'HHIMethods.R' 'UPPMethods.R' 'DiversionMethods.R'
@@ -33,14 +36,17 @@ Collate: 'AntitrustClasses.R' 'BertrandClasses.R'
         'DiagnosticsMethods.R' 'AIDSFunctions.R'
         'AggregateGamesMethods.R' 'Antitrust_Shiny.R'
         'AntitrustPackage.R' 'Auction2ndCapFunctions.R'
-        'Auction2ndLogitFunctions.R' 'BargainingLogitFunctions.R'
-        'BertrandFunctions.R' 'CESFunctions.R'
-        'CMCRBertrandFunctions.R' 'CMCRCournotFunctions.R'
-        'CournotFunctions.R' 'HHIFunctions.R' 'LinearFunctions.R'
-        'LogitFunctions.R' 'SimFunctions.R' 'VerticalFunctions.R'
-        'antitrust-deprecated.R'
+        'Auction2ndLogitFunctions.R' 'BargainingCESFunctions.R'
+        'BargainingLogitFunctions.R' 'BertrandFunctions.R'
+        'CESFunctions.R' 'CMCRBertrandFunctions.R'
+        'CMCRCournotFunctions.R' 'CournotFunctions.R' 'HHIFunctions.R'
+        'LinearFunctions.R' 'LogitFunctions.R'
+        'PriceLeadershipFunctions.R' 'SimFunctions.R'
+        'VerticalFunctions.R' 'antitrust-deprecated.R'
 Config/roxygen2/version: 8.0.0
+Config/testthat/edition: 3
+Config/antitrust/qa-canonical-r: 4.6.1
 NeedsCompilation: no
-Packaged: 2026-08-26 03:22:27 UTC; ctaragin
+Packaged: 2026-12-16 16:49:57 UTC; ctaragin
 Repository: CRAN
-Date/Publication: 2026-08-26 03:50:02 UTC
+Date/Publication: 2026-12-16 19:10:02 UTC

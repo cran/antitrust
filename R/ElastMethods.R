@@ -192,6 +192,7 @@ setMethod(
     shares_draw <- calcShares(object, preMerger = preMerger, aggregate = FALSE)
     nDraws <- ncol(shares_draw)
     nprods <- nrow(shares_draw)
+    draw_weights <- .blp_draw_weights(object, nDraws)
 
     # Replace NAs with zeros for calculation purposes
     shares_draw[is.na(shares_draw)] <- 0
@@ -241,7 +242,7 @@ setMethod(
         deriv_r <- deriv_r * outer(active_r, active_r)
 
         # Add to average
-        partial_deriv <- partial_deriv + deriv_r / nDraws
+        partial_deriv <- partial_deriv + deriv_r * draw_weights[r]
       }
     }
 
@@ -372,19 +373,17 @@ setMethod(
   definition = function(object, preMerger = TRUE, market = FALSE) {
     gamma <- object@slopes$gamma
     output <- object@output
-    outSign <- ifelse(output, 1, -1)
 
     shares_r <- calcShares(object, preMerger, revenue = TRUE)
 
     if (market) {
+      outSign <- ifelse(output, 1, -1)
       elast <- outSign * ((1 - gamma) * (1 - sum(shares_r)) - 1)
-
       names(elast) <- NULL
     } else {
       nprods <- length(shares_r)
       elast <- (gamma - 1) * matrix(shares_r, ncol = nprods, nrow = nprods, byrow = TRUE)
       diag(elast) <- -gamma + diag(elast)
-      elast <- outSign * elast
 
       dimnames(elast) <- list(object@labels, object@labels)
     }

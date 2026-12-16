@@ -25,6 +25,7 @@ sim(
   bargpowerPre = rep(0.5, length(prices)),
   bargpowerPost = bargpowerPre,
   labels = paste("Prod", 1:length(prices), sep = ""),
+  price_domain = c("positive", "real"),
   ...
 )
 }
@@ -88,14 +89,20 @@ demand except for \sQuote{AIDS}, which is set equal to a vector of 0s.}
 
 \item{bargpowerPre}{A length k vector of pre-merger bargaining power parameters. Values
 must be between 0 (sellers have the power) and 1 (buyers the power). Ignored if \sQuote{supply} not equal
-to "bargaining" or bargaining2nd.}
+to "bargaining" or "bargaining2nd".}
 
 \item{bargpowerPost}{A length k vector of post-merger bargaining power parameters. Values
 must be between 0 (sellers have the power) and 1 (buyers the power). Default is \sQuote{bargpowerPre}.
-Ignored if \sQuote{supply} not equal to "bargaining".}
+Ignored if \sQuote{supply} not equal to "bargaining" or "bargaining2nd".}
 
 \item{labels}{A k-length vector of labels. Default is \dQuote{Prod#}, where
 \sQuote{#} is a number between 1 and the length of \sQuote{prices}.}
+
+\item{price_domain}{Domain for simulated input rates. The default
+\code{"positive"} requires positive rates; \code{"real"} permits zero
+or negative post-merger rates for input Logit, nested Logit, capacity
+Logit, and BLP. Supplied baseline rates remain subject to constructor
+validity checks.}
 
 \item{...}{Additional options to feed to the
 optimizer used to solve for equilibrium prices.}
@@ -120,9 +127,9 @@ firms are playing a differentiated products pricing game.
 
 The \sQuote{supply} parameter determines the type of competition.
 When \sQuote{supply} equals \sQuote{cournot}, firms compete on quantities
-rather than prices. Cournot competition is supported for \sQuote{Logit}
-and \sQuote{BLP} demand systems, creating \code{LogitCournot} and
-\code{CournotBLP} class objects respectively.
+rather than prices. Cournot competition is supported for \sQuote{Logit},
+\sQuote{CES}, and \sQuote{BLP} demand systems. Second-score auction
+competition is supported for Logit and CES, as are both bargaining modes.
 
 If \sQuote{demand} equals \sQuote{Linear}, \sQuote{LogLin}, or
 \sQuote{AIDS}, then \sQuote{demand.param} must be a
@@ -171,7 +178,24 @@ If \sQuote{demand} equals \sQuote{BLP}, then
   for demographic variables. Default is identity matrix (unit variance, independent).
   Should match the variance structure of demographics in your data. For a single
   demographic with variance sigma^2, use matrix(sigma^2, nrow=1, ncol=1).}
-  \item{nDraws}{Number of draws to use for simulating consumer heterogeneity. Default is 1000.}
+  \item{integration}{Optional integration rule: \code{"auto"},
+  \code{"gauss-hermite"}, \code{"monte-carlo"}, or \code{"provided"}.
+  Automatic integration uses Gauss-Hermite nodes for up to two active
+  Gaussian factors and Monte Carlo for higher-dimensional specifications.}
+  \item{nNodes}{Optional Gauss-Hermite nodes per axis: 31 by default in one
+  dimension and 15 by 15 in two dimensions. A length-two vector sets
+  different counts for the two axes.}
+  \item{nDraws}{Number of Monte Carlo draws. It selects
+  \code{integration = "monte-carlo"} when no integration rule is supplied,
+  preserving legacy BLP calls; it is not a quadrature-node count.}
+  \item{consDraws or draws}{Optional supplied vector of standardized BLP
+  price draws. With additional heterogeneous factors, legacy vector calls
+  draw those factors independently; use \code{integrationPoints} to specify
+  one joint point per row.}
+  \item{integrationPoints}{Optional numeric matrix of joint standardized
+  BLP points, one active factor per column.}
+  \item{integrationWeights}{Optional non-negative weights for supplied
+  integration points; normalized internally to sum to one.}
   \item{prodChar}{Optional: k x L matrix of L product characteristics for k products.}
   \item{beta}{Optional: Length-L vector of mean coefficients on product characteristics.}
   \item{sigmaChar}{Optional: Length-L vector of random coefficient standard deviations on characteristics.}
@@ -196,6 +220,12 @@ If \sQuote{demand} equals \sQuote{CES} or \sQuote{CESNests}, then
   market. Default is 1, meaning that all consumer wealth is spent on
   products in the market. May instead be specified using \sQuote{alpha}.}
 }
+If \sQuote{demand} equals \sQuote{LogitCap}, \sQuote{demand.param} must
+contain \sQuote{alpha}, a finite length-k \sQuote{meanval} vector, and a
+positive \sQuote{mktSize}. Capacities are compared with quantities implied
+by those demand parameters; they are not used as demand shares. Margins
+must be supplied for products that are exactly at capacity because their
+marginal costs are not identified by an unconstrained first-order condition.
 }
 \examples{
 ## Calibration and simulation results from a merger between Budweiser and
@@ -283,6 +313,7 @@ blp_params <- list(
   alpha = 1.0,
   sigma = 0.3,
   sigmaNest = 0.9,
+  integration = "monte-carlo",
   nDraws = 200
 )
 
@@ -323,7 +354,8 @@ summary(result_cournotblp)
 \seealso{
 The S4 class documentation for: \code{\linkS4class{Linear}},
 \code{\linkS4class{AIDS}}, \code{\linkS4class{LogLin}}, \code{\linkS4class{Logit}},
-\code{\linkS4class{LogitNests}}, \code{\linkS4class{CES}}, \code{\linkS4class{CESNests}}
+\code{\linkS4class{LogitNests}}, \code{\linkS4class{LogitCap}},
+\code{\linkS4class{CES}}, \code{\linkS4class{CESNests}}
 }
 \author{
 Charles Taragin \email{ctaragin+antitrustr@gmail.com}

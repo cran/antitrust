@@ -93,7 +93,7 @@ setMethod(
 setMethod(
   f = "calcPrices",
   signature = "Logit",
-  definition = function(object, preMerger = TRUE, isMax = FALSE, ...) {
+  definition = function(object, preMerger = TRUE, isMax = FALSE, subset, ...) {
     output <- object@output
 
 
@@ -104,11 +104,27 @@ setMethod(
     if (preMerger) {
       owner <- object@ownerPre
       mc <- object@mcPre
-      subset <- rep(TRUE, nprods)
     } else {
       owner <- object@ownerPost
       mc <- object@mcPost
-      subset <- object@subset
+    }
+
+    if (missing(subset)) {
+      subset <- if (preMerger) rep(TRUE, nprods) else object@subset
+    }
+    if (!is.logical(subset) || length(subset) != nprods || !any(subset)) {
+      stop("'subset' must be a logical vector the same length as 'shares' with at least one TRUE value")
+    }
+
+    ## A homogeneous CES market with no outside good has constant total
+    ## revenue.  If one firm owns every product, its Bertrand profit is
+    ## unbounded above and there is no finite price equilibrium.  Returning a
+    ## very large stalled price vector is more dangerous than a clear error.
+    owner_check <- if (preMerger) object@ownerPre else object@ownerPost
+    plain_ces <- class(object)[1] %in% c("CES", "CESNests")
+    if (plain_ces && object@output && !is.na(object@normIndex) &&
+      nrow(owner_check) > 1 && all(owner_check == 1)) {
+      stop("CES demand without an outside good has no finite Bertrand equilibrium when one firm owns every product.")
     }
 
 
@@ -337,20 +353,29 @@ setMethod(
         object@pricePost[subset] <- priceCand
       }
 
+      quantities <- calcQuantities(object, preMerger = preMerger)
+      quantities <- quantities[subset]
       if (output) {
         margins <- 1 - mc / priceCand
+        revenues <- calcShares(object, preMerger = preMerger,
+                               revenue = TRUE)[subset]
+        elasticities <- elast(object, preMerger)[subset, subset]
+        thisFOC <- revenues * diag(owner) +
+          as.vector(t(elasticities * owner) %*% (margins * revenues))
       } else {
-        margins <- mc / priceCand - 1
+        shares <- calcShares(object, preMerger = preMerger,
+                             revenue = FALSE)[subset]
+        demand_jacobian <- object@mktSize * object@slopes$alpha *
+          (diag(shares, length(shares)) - tcrossprod(shares))
+        thisFOC <- quantities -
+          as.vector((t(demand_jacobian) * owner) %*% (mc - priceCand))
       }
-
-      revenues <- calcShares(object, preMerger = preMerger, revenue = TRUE)
-      quantities <- calcQuantities(object, preMerger = preMerger)
-      revenues <- revenues[subset]
-      quantities <- quantities[subset]
-      elasticities <- elast(object, preMerger)[subset, subset]
-      thisFOC <- revenues * diag(owner) + as.vector(t(elasticities * owner) %*% (margins * revenues))
       constraint <- ifelse(is.finite(capacities), (quantities - capacities) / object@insideSize, 0)
-      measure <- ifelse(constraint != 0, thisFOC + constraint + sqrt(thisFOC^2 + constraint^2), thisFOC)
+      ## Fischer-Burmeister complementarity residual.  The previous exact-zero
+      ## branch returned `thisFOC`, which incorrectly required the unconstrained
+      ## FOC to vanish at a binding capacity.  At capacity, KKT permits a
+      ## non-zero (negative) FOC supported by the capacity multiplier.
+      measure <- thisFOC + constraint + sqrt(thisFOC^2 + constraint^2)
       return(measure)
     }
     ## Find price changes that set FOCs equal to 0
@@ -366,7 +391,9 @@ setMethod(
     )
 
     if (minResult$termcd > 2) {
-      minResult <- BBsolve(priceStart, FOC, quiet = TRUE, control = object@control.equ, ...)
+      bb_control <- object@control.equ
+      bb_control$price_domain <- NULL
+      minResult <- BBsolve(priceStart, FOC, quiet = TRUE, control = bb_control, ...)
       priceEst_solution <- minResult$par
       if (minResult$convergence != 0) {
         warning("'calcPrices' nonlinear solver may not have successfully converged. 'BBsolve' reports: '", minResult$message, "'")
@@ -376,6 +403,24 @@ setMethod(
       if (minResult$termcd > 1) {
         warning("'calcPrices' may not have fully converged. 'nleqslv' termcd: ", minResult$termcd)
       }
+    }
+    if (any(!is.finite(priceEst_solution))) {
+      stop("'calcPrices' returned non-finite LogitCap prices; no valid equilibrium was found.")
+    }
+    signed_input <- !isTRUE(object@output) &&
+      identical(object@control.equ$price_domain, "real")
+    if (!signed_input && any(priceEst_solution <= 0)) {
+      if (!isTRUE(object@output)) {
+        i <- which.min(priceEst_solution)
+        stop(structure(list(
+          message = "Input LogitCap equilibrium has a nonpositive rate; use price_domain = 'real' to retain signed rates.",
+          call = NULL, category = "positive_domain_violation",
+          price_domain = "positive", minimum_rate = priceEst_solution[[i]],
+          minimum_product = as.character(object@labels[which(subset)[[i]]]),
+          preMerger = preMerger),
+          class = c("antitrust_price_domain_error", "error", "condition")))
+      }
+      stop("'calcPrices' returned non-positive or non-finite LogitCap prices; no valid equilibrium was found.")
     }
     priceEst[subset] <- priceEst_solution
     names(priceEst) <- object@labels
@@ -499,6 +544,12 @@ setMethod(
     if (!preMerger) {
       cand <- object@pricePre
       if (length(cand) == nprods && all(is.finite(cand))) priceStart <- cand
+    }
+    if (object@output && any(diag(object@slopes) >= -1)) {
+      stop("LogLin output demand requires every own-price slope to be strictly below -1 for a finite interior price equilibrium.")
+    }
+    if (object@output && any(!is.finite(mc) | mc <= 0)) {
+      stop("LogLin output demand requires strictly positive finite marginal costs for a finite interior price equilibrium.")
     }
     FOC <- function(priceCand) {
       if (preMerger) {
@@ -1002,6 +1053,71 @@ setMethod(
 
 
     priceStart <- priceStart[subset]
+
+    if (!output) {
+      ## Input-market level FOCs remain defined when a candidate rate crosses
+      ## zero. Cournot chooses quantities, so its FOC uses inverse demand;
+      ## Bertrand chooses rates and uses the direct demand Jacobian.
+      active_owner <- owner[subset, subset, drop = FALSE]
+      active_mc <- mc[subset]
+      cournot_input <- methods::is(object, "CournotBLP")
+      model_at <- function(active_prices) {
+        changed <- object
+        candidate <- rep(NA_real_, nprods)
+        candidate[subset] <- active_prices
+        if (preMerger) changed@pricePre <- candidate
+        else changed@pricePost <- candidate
+        changed
+      }
+      share_at <- function(active_prices) {
+        as.numeric(calcShares(model_at(active_prices), preMerger,
+                              revenue = FALSE)[subset])
+      }
+      level_foc <- function(active_prices) {
+        if (cournot_input) {
+          changed <- model_at(active_prices)
+          shares <- as.numeric(calcShares(changed, preMerger,
+                                          revenue = FALSE)[subset])
+          derivative <- elast(changed, preMerger, partial = TRUE)[
+            subset, subset, drop = FALSE]
+          condition <- if (any(!is.finite(derivative))) {
+            NA_real_
+          } else {
+            rcond(derivative)
+          }
+          if (!is.finite(condition) || condition < 1e-12) {
+            stop("input Cournot BLP requires a locally invertible demand Jacobian")
+          }
+          inverse <- solve(derivative)
+          return((active_mc - active_prices) -
+                   as.vector((active_owner * t(inverse)) %*% shares))
+        }
+        shares <- share_at(active_prices)
+        derivative <- numDeriv::jacobian(share_at,
+                                          as.numeric(active_prices))
+        shares - as.vector((t(derivative) * active_owner) %*%
+                             (active_mc - active_prices))
+      }
+      maxit <- as.integer(object@control.equ$maxit)
+      if (!length(maxit) || is.na(maxit) || maxit < 1L) maxit <- 150L
+      roots <- list(priceStart, active_mc - 1)
+      for (start in roots) {
+        solved <- tryCatch(nleqslv::nleqslv(start, level_foc,
+          method = "Broyden", control = list(maxit = maxit,
+          ftol = object@control.equ$tol)), error = function(e) NULL)
+        if (is.null(solved) || solved$termcd > 2L ||
+            any(!is.finite(solved$x))) next
+        residual <- tryCatch(max(abs(level_foc(solved$x))),
+                             error = function(e) Inf)
+        if (!is.finite(residual) || residual > 1e-6 ||
+            any(share_at(solved$x) < 1e-10)) next
+        result <- rep(NA_real_, nprods)
+        result[subset] <- solved$x
+        names(result) <- object@labels
+        return(result)
+      }
+      stop("'calcPrices' could not find an admissible input BLP equilibrium with a small conduct-specific level-FOC residual.")
+    }
 
     # 2 Define FOCs function (Unified for Root-Finding and Fixed-Point)
     FOC <- function(priceCand, as_fp = FALSE) {

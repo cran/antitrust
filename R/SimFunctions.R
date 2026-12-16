@@ -50,12 +50,17 @@
 #' @param priceStart A length k vector of starting values used to solve for
 #'   equilibrium price. Default is the \sQuote{prices} vector for all values of
 #'   demand except for \sQuote{AIDS}, which is set equal to a vector of 0s.
+#' @param price_domain Domain for simulated input rates. The default
+#'   \code{"positive"} requires positive rates; \code{"real"} permits zero
+#'   or negative post-merger rates for input Logit, nested Logit, capacity
+#'   Logit, and BLP. Supplied baseline rates remain subject to constructor
+#'   validity checks.
 #' @param bargpowerPre A length k vector of pre-merger bargaining power parameters. Values
 #' must be between 0 (sellers have the power) and 1 (buyers the power). Ignored if \sQuote{supply} not equal
-#' to "bargaining" or bargaining2nd.
+#' to "bargaining" or "bargaining2nd".
 #' @param bargpowerPost A length k vector of post-merger bargaining power parameters. Values
 #' must be between 0 (sellers have the power) and 1 (buyers the power). Default is \sQuote{bargpowerPre}.
-#' Ignored if \sQuote{supply} not equal to "bargaining".
+#' Ignored if \sQuote{supply} not equal to "bargaining" or "bargaining2nd".
 #' @param labels A k-length vector of labels. Default is \dQuote{Prod#}, where
 #'   \sQuote{#} is a number between 1 and the length of \sQuote{prices}.
 #' @param ... Additional options to feed to the
@@ -67,9 +72,9 @@
 #'
 #' The \sQuote{supply} parameter determines the type of competition.
 #' When \sQuote{supply} equals \sQuote{cournot}, firms compete on quantities
-#' rather than prices. Cournot competition is supported for \sQuote{Logit}
-#' and \sQuote{BLP} demand systems, creating \code{LogitCournot} and
-#' \code{CournotBLP} class objects respectively.
+#' rather than prices. Cournot competition is supported for \sQuote{Logit},
+#' \sQuote{CES}, and \sQuote{BLP} demand systems. Second-score auction
+#' competition is supported for Logit and CES, as are both bargaining modes.
 #'
 #' If \sQuote{demand} equals \sQuote{Linear}, \sQuote{LogLin}, or
 #' \sQuote{AIDS}, then \sQuote{demand.param} must be a
@@ -118,7 +123,24 @@
 #'   for demographic variables. Default is identity matrix (unit variance, independent).
 #'   Should match the variance structure of demographics in your data. For a single
 #'   demographic with variance sigma^2, use matrix(sigma^2, nrow=1, ncol=1).}
-#'   \item{nDraws}{Number of draws to use for simulating consumer heterogeneity. Default is 1000.}
+#'   \item{integration}{Optional integration rule: \code{"auto"},
+#'   \code{"gauss-hermite"}, \code{"monte-carlo"}, or \code{"provided"}.
+#'   Automatic integration uses Gauss-Hermite nodes for up to two active
+#'   Gaussian factors and Monte Carlo for higher-dimensional specifications.}
+#'   \item{nNodes}{Optional Gauss-Hermite nodes per axis: 31 by default in one
+#'   dimension and 15 by 15 in two dimensions. A length-two vector sets
+#'   different counts for the two axes.}
+#'   \item{nDraws}{Number of Monte Carlo draws. It selects
+#'   \code{integration = "monte-carlo"} when no integration rule is supplied,
+#'   preserving legacy BLP calls; it is not a quadrature-node count.}
+#'   \item{consDraws or draws}{Optional supplied vector of standardized BLP
+#'   price draws. With additional heterogeneous factors, legacy vector calls
+#'   draw those factors independently; use \code{integrationPoints} to specify
+#'   one joint point per row.}
+#'   \item{integrationPoints}{Optional numeric matrix of joint standardized
+#'   BLP points, one active factor per column.}
+#'   \item{integrationWeights}{Optional non-negative weights for supplied
+#'   integration points; normalized internally to sum to one.}
 #'   \item{prodChar}{Optional: k x L matrix of L product characteristics for k products.}
 #'   \item{beta}{Optional: Length-L vector of mean coefficients on product characteristics.}
 #'   \item{sigmaChar}{Optional: Length-L vector of random coefficient standard deviations on characteristics.}
@@ -143,11 +165,18 @@
 #'   market. Default is 1, meaning that all consumer wealth is spent on
 #'   products in the market. May instead be specified using \sQuote{alpha}.}
 #' }
+#' If \sQuote{demand} equals \sQuote{LogitCap}, \sQuote{demand.param} must
+#' contain \sQuote{alpha}, a finite length-k \sQuote{meanval} vector, and a
+#' positive \sQuote{mktSize}. Capacities are compared with quantities implied
+#' by those demand parameters; they are not used as demand shares. Margins
+#' must be supplied for products that are exactly at capacity because their
+#' marginal costs are not identified by an unconstrained first-order condition.
 #' @return \code{sim} returns an instance of the class specified by the
 #' \sQuote{demand} argument.
 #' @seealso The S4 class documentation for: \code{\linkS4class{Linear}},
 #' \code{\linkS4class{AIDS}}, \code{\linkS4class{LogLin}}, \code{\linkS4class{Logit}},
-#' \code{\linkS4class{LogitNests}}, \code{\linkS4class{CES}}, \code{\linkS4class{CESNests}}
+#' \code{\linkS4class{LogitNests}}, \code{\linkS4class{LogitCap}},
+#' \code{\linkS4class{CES}}, \code{\linkS4class{CESNests}}
 #' @author Charles Taragin \email{ctaragin+antitrustr@gmail.com}
 #'
 #' @examples ## Calibration and simulation results from a merger between Budweiser and
@@ -235,6 +264,7 @@
 #'   alpha = 1.0,
 #'   sigma = 0.3,
 #'   sigmaNest = 0.9,
+#'   integration = "monte-carlo",
 #'   nDraws = 200
 #' )
 #'
@@ -291,7 +321,9 @@ shares = NULL,
                 bargpowerPre = rep(0.5, length(prices)),
                 bargpowerPost = bargpowerPre,
                 labels = paste("Prod", 1:length(prices), sep = ""),
+                price_domain = c("positive", "real"),
                 ...) {
+  price_domain <- match.arg(price_domain)
   supply_missing <- missing(supply)
   demand <- match.arg(demand)
   supply <- match.arg(supply)
@@ -317,8 +349,8 @@ shares = NULL,
     bertrand = c("Linear", "AIDS", "LogLin", "Logit", "CES", "LogitNests", "CESNests", "LogitCap", "BLP"),
     cournot = c("Logit", "CES", "BLP"),
     auction2nd = c("Logit", "CES"),
-    bargaining = c("Logit"),
-    bargaining2nd = c("Logit")
+    bargaining = c("Logit", "CES"),
+    bargaining2nd = c("Logit", "CES")
   )
 
   if (!(demand %in% valid_combinations[[supply]])) {
@@ -369,210 +401,341 @@ shares = NULL,
     stop("'demand.param' must be a list.")
   }
 
-  ## Checks for discrete choice models
-  if (demand %in% c("CESNests", "LogitNests", "CES", "Logit", "BLP")) {
-    # meanval is optional for BLP (recovered via contraction if not provided)
-    if (demand != "BLP") {
-      if (!("meanval" %in% names(demand.param))) {
-        stop("'demand.param' does not contain 'meanval'.")
-      }
-      if (length(demand.param$meanval) != nprods || any(is.na(demand.param$meanval))) {
-        stop("'meanval' must be a length-k vector of product mean valuations. NAs not allowed.")
-      }
+  outputFlag <- TRUE
+  shareInside <- sum(shares)
+  normIndex <- if (isTRUE(all.equal(sum(shares), 1, check.names = FALSE))) 1 else NA
+
+  ## Checks and normalization for discrete-choice models
+  if (demand == "BLP") {
+    if (!("meanval" %in% names(demand.param)) && !sharesProvided) {
+      stop("For BLP, either 'meanval' must be in 'demand.param' OR 'shares' must be provided. Cannot recover delta without observed shares.")
+    }
+    if ("meanval" %in% names(demand.param) &&
+      (length(demand.param$meanval) != nprods || any(is.na(demand.param$meanval)))) {
+      stop("'meanval' must be a length-k vector of product mean valuations. NAs not allowed.")
+    }
+    if (!("sigma" %in% names(demand.param)) || !is.numeric(demand.param$sigma) ||
+      length(demand.param$sigma) != 1 || !is.finite(demand.param$sigma)) {
+      stop("'demand.param' must contain 'sigma', a scalar parameter for price coefficient heterogeneity.")
+    }
+    if (!("meanval" %in% names(demand.param))) {
+      message("Note: 'meanval' (delta) not provided for BLP. It will be recovered via BLP contraction from observed shares/prices.")
+    }
+    if (!("piDemog" %in% names(demand.param))) {
+      demand.param$piDemog <- numeric(0)
+    }
+    demand.param$nDemog <- length(demand.param$piDemog)
+
+    has_points <- !is.null(demand.param$integrationPoints) ||
+      !is.null(demand.param$draws) || !is.null(demand.param$consDraws)
+    has_weights <- !is.null(demand.param$integrationWeights) ||
+      !is.null(demand.param$drawWeights)
+    has_n_draws <- "nDraws" %in% names(demand.param)
+    has_n_nodes <- "nNodes" %in% names(demand.param)
+    integration_specified <- "integration" %in% names(demand.param)
+    integration <- if (integration_specified) demand.param$integration else "auto"
+    integration <- match.arg(integration,
+      c("auto", "gauss-hermite", "monte-carlo", "provided")
+    )
+    if (has_n_draws && has_points &&
+        (!is.numeric(demand.param$nDraws) || length(demand.param$nDraws) != 1 ||
+         !is.finite(demand.param$nDraws) || demand.param$nDraws < 1)) {
+      stop("'demand.param$nDraws' must be a positive scalar.")
+    }
+    supplied_points <- if (!is.null(demand.param$integrationPoints)) {
+      demand.param$integrationPoints
+    } else if (!is.null(demand.param$draws)) {
+      demand.param$draws
     } else {
-      # For BLP, validate meanval only if provided
-      if ("meanval" %in% names(demand.param)) {
-        if (length(demand.param$meanval) != nprods || any(is.na(demand.param$meanval))) {
-          stop("'meanval' must be a length-k vector of product mean valuations. NAs not allowed.")
+      demand.param$consDraws
+    }
+    supplied_count <- if (is.matrix(supplied_points)) nrow(supplied_points) else length(supplied_points)
+    if (has_n_draws && has_points && demand.param$nDraws != supplied_count) {
+      stop("'demand.param$nDraws' must equal the number of supplied BLP integration points.")
+    }
+    if (has_n_draws && !integration_specified && !has_points) {
+      ## nDraws historically selected a fixed Monte Carlo sample in sim().
+      ## Preserve that behavior while reserving nNodes for quadrature.
+      integration <- "monte-carlo"
+    }
+    if (has_n_draws && !has_points && !identical(integration, "monte-carlo")) {
+      stop("'demand.param$nDraws' is only valid with integration = 'monte-carlo'; use 'nNodes' for Gauss-Hermite.")
+    }
+    if (has_n_nodes && identical(integration, "auto")) {
+      integration <- "gauss-hermite"
+    }
+    if (has_n_nodes && !identical(integration, "gauss-hermite")) {
+      stop("'demand.param$nNodes' is only valid with integration = 'gauss-hermite'.")
+    }
+    if (has_points && integration %in% c("gauss-hermite", "monte-carlo")) {
+      stop("supplied BLP integration points conflict with integration = '", integration, "'.")
+    }
+    if (has_weights && !has_points) {
+      stop("BLP integration weights require supplied 'integrationPoints', 'draws', or 'consDraws'.")
+    }
+    if (identical(integration, "provided") && !has_points) {
+      stop("integration = 'provided' requires supplied BLP integration points.")
+    }
+    demand.param$integration <- integration
+    legacy_vector <- is.null(demand.param$integrationPoints) &&
+      !is.null(supplied_points) && !is.matrix(supplied_points) &&
+      (demand.param$nDemog > 0L ||
+       length(demand.param$sigmaChar) > 0L)
+    if (legacy_vector) {
+      ## Master historically treated supplied vectors as price draws, with
+      ## independent demographic/characteristic draws generated once below.
+      legacy_spec <- demand.param
+      legacy_spec$nDemog <- 0L
+      legacy_spec$piDemog <- numeric(0)
+      legacy_spec$sigmaChar <- NULL
+      legacy_spec$pi <- NULL
+      integration_result <- .blp_integration(legacy_spec)
+      demand.param$legacyVectorIntegration <- TRUE
+    } else {
+      integration_result <- .blp_integration(demand.param)
+    }
+    demand.param$consDraws <- integration_result$draws
+    demand.param$integrationPoints <- integration_result$integrationPoints
+    demand.param$factorOrder <- integration_result$factorOrder
+    demand.param$nodesPerAxis <- integration_result$nodesPerAxis
+    demand.param$drawWeights <- integration_result$weights
+    demand.param$integrationWeights <- integration_result$weights
+    demand.param$integration <- integration_result$rule
+    demand.param$nNodes <- if (identical(integration_result$rule, "gauss-hermite")) {
+      integration_result$nodesPerAxis
+    } else {
+      NULL
+    }
+    demand.param$nDraws <- length(integration_result$weights)
+    if (demand.param$nDemog > 0) {
+      if (!("demogMean" %in% names(demand.param))) {
+        demand.param$demogMean <- rep(0, demand.param$nDemog)
+        message("demogMean not provided. Defaulting to 0 (demeaned demographic).")
+      }
+      if (!("demogCov" %in% names(demand.param))) {
+        demand.param$demogCov <- diag(demand.param$nDemog)
+        warning(
+          "demogCov not provided. Defaulting to identity matrix (unit variance, independent). ",
+          "Consider specifying demogCov based on your data's variance."
+        )
+      }
+    }
+    if ("demogMean" %in% names(demand.param) &&
+      length(demand.param$demogMean) != demand.param$nDemog) {
+      stop(
+        "demogMean length (", length(demand.param$demogMean),
+        ") does not match piDemog length (", demand.param$nDemog, "."
+      )
+    }
+    if ("demogCov" %in% names(demand.param)) {
+      if (!is.matrix(demand.param$demogCov) ||
+        nrow(demand.param$demogCov) != demand.param$nDemog ||
+        ncol(demand.param$demogCov) != demand.param$nDemog) {
+        stop("demogCov must be a square matrix with dimensions equal to piDemog length.")
+      }
+    }
+    if (!("sigmaNest" %in% names(demand.param))) {
+      demand.param$sigmaNest <- 1
+      message("'sigmaNest' not provided for BLP. Defaulting to 1 (flat logit).")
+    }
+    if (!is.numeric(demand.param$sigmaNest) || length(demand.param$sigmaNest) != 1 ||
+      is.na(demand.param$sigmaNest) || !is.finite(demand.param$sigmaNest) ||
+      demand.param$sigmaNest <= 0 || demand.param$sigmaNest > 1) {
+      stop("'sigmaNest' (nesting parameter) must be a single numeric value in (0,1].")
+    }
+    if ("prodChar" %in% names(demand.param)) {
+      if (!is.matrix(demand.param$prodChar) || nrow(demand.param$prodChar) != nprods) {
+        stop("'prodChar' must be a k x L matrix where k is the number of products.")
+      }
+      nChar <- ncol(demand.param$prodChar)
+      if (!("beta" %in% names(demand.param)) || length(demand.param$beta) != nChar) {
+        stop("'beta' must have length equal to number of characteristics in 'prodChar'.")
+      }
+      if ("sigmaChar" %in% names(demand.param) && length(demand.param$sigmaChar) != nChar) {
+        stop("'sigmaChar' must have length equal to number of characteristics.")
+      }
+      if ("pi" %in% names(demand.param)) {
+        if (demand.param$nDemog == 0) {
+          warning("'pi' provided but 'nDemog' is 0. Ignoring 'pi'.")
+          demand.param$pi <- NULL
+        } else if (!is.matrix(demand.param$pi) ||
+          nrow(demand.param$pi) != demand.param$nDemog ||
+          ncol(demand.param$pi) != nChar) {
+          stop("'pi' must be a nDemog x L matrix where L is the number of characteristics.")
         }
       }
     }
 
-    if (demand %in% c("LogitNests", "Logit", "BLP")) {
-      if (demand == "BLP") {
-        # Check if meanval is provided (optional for BLP)
-        # If NOT provided, calcSlopes will recover it via BLP contraction from observed shares
-        if (!("meanval" %in% names(demand.param))) {
-          # If meanval not provided, shares MUST be provided for BLP contraction
-          if (!sharesProvided) {
-            stop("For BLP, either 'meanval' must be in 'demand.param' OR 'shares' must be provided. Cannot recover delta without observed shares.")
-          }
-          message("Note: 'meanval' (delta) not provided for BLP. It will be recovered via BLP contraction from observed shares/prices.")
-        }
-
-        # No need to check random_draws as they are handled in calcSlopes
-        if (!("sigma" %in% names(demand.param)) || length(demand.param$sigma) != 1) {
-          stop("'demand.param' must contain 'sigma', a scalar parameter for price coefficient heterogeneity.")
-        }
-        # Set default nDraws if not provided
-        if (!("nDraws" %in% names(demand.param))) {
-          demand.param$nDraws <- 1000
-          message("'nDraws' not provided for BLP. Defaulting to 1000 draws.")
-        }
-        # Handle demographic parameters
-        # Infer nDemog from piDemog length (nDemog is redundant)
-        if (!("piDemog" %in% names(demand.param))) {
-          demand.param$piDemog <- numeric(0)
-        }
-
-        # Auto-detect nDemog from piDemog length (always inferred, never user-specified)
-        demand.param$nDemog <- length(demand.param$piDemog)
-
-        # Set defaults for demogMean and demogCov if not provided
-        if (demand.param$nDemog > 0) {
-          if (!("demogMean" %in% names(demand.param))) {
-            demand.param$demogMean <- rep(0, demand.param$nDemog) # Default: demeaned
-            message("demogMean not provided. Defaulting to 0 (demeaned demographic).")
-          }
-          if (!("demogCov" %in% names(demand.param))) {
-            demand.param$demogCov <- diag(demand.param$nDemog) # Default: unit variance, independent
-            warning(
-              "demogCov not provided. Defaulting to identity matrix (unit variance). ",
-              "Consider specifying demogCov based on your data's variance."
-            )
-          }
-        }
-
-        # Validate demographic parameters
-        if ("demogMean" %in% names(demand.param)) {
-          if (length(demand.param$demogMean) != demand.param$nDemog) {
-            stop(
-              "demogMean length (", length(demand.param$demogMean),
-              ") does not match piDemog length (", demand.param$nDemog, ")."
-            )
-          }
-        }
-        if ("demogCov" %in% names(demand.param)) {
-          if (!is.matrix(demand.param$demogCov) ||
-            nrow(demand.param$demogCov) != demand.param$nDemog ||
-            ncol(demand.param$demogCov) != demand.param$nDemog) {
-            # Validate dimensions match
-            if (nrow(demand.param$demogCov) != ncol(demand.param$demogCov)) {
-              stop("demogCov must be a square matrix.")
-            }
-            # Check that demogMean and demogCov dimensions are consistent
-            if (length(demand.param$demogMean) != nrow(demand.param$demogCov)) {
-              stop(
-                "demogMean length (", length(demand.param$demogMean),
-                ") must match demogCov dimensions (", nrow(demand.param$demogCov), "x",
-                ncol(demand.param$demogCov), ")."
-              )
-            }
-            stop("demogCov must be a square matrix with dimensions equal to piDemog length.")
-          }
-        }
-        if (!("sigmaNest" %in% names(demand.param))) {
-          demand.param$sigmaNest <- 1
-          message("'sigmaNest' not provided for BLP. Defaulting to 1 (flat logit).")
-        }
-        if (!is.numeric(demand.param$sigmaNest) || length(demand.param$sigmaNest) != 1 ||
-          is.na(demand.param$sigmaNest) || !is.finite(demand.param$sigmaNest) ||
-          demand.param$sigmaNest <= 0 || demand.param$sigmaNest > 1) {
-          stop("'sigmaNest' (nesting parameter) must be a single numeric value in (0,1].")
-        }
-
-        # NEW: Validate product characteristics parameters
-        if ("prodChar" %in% names(demand.param)) {
-          if (!is.matrix(demand.param$prodChar) || nrow(demand.param$prodChar) != nprods) {
-            stop("'prodChar' must be a k x L matrix where k is the number of products.")
-          }
-          nChar <- ncol(demand.param$prodChar)
-
-          if ("beta" %in% names(demand.param)) {
-            if (length(demand.param$beta) != nChar) {
-              stop("'beta' must have length equal to number of characteristics in 'prodChar'.")
-            }
-          } else {
-            stop("If 'prodChar' is provided, 'beta' (mean coefficients) must also be provided.")
-          }
-
-          if ("sigmaChar" %in% names(demand.param)) {
-            if (length(demand.param$sigmaChar) != nChar) {
-              stop("'sigmaChar' must have length equal to number of characteristics.")
-            }
-          }
-
-          if ("pi" %in% names(demand.param)) {
-            if (demand.param$nDemog == 0) {
-              warning("'pi' provided but 'nDemog' is 0. Ignoring 'pi'.")
-              demand.param$pi <- NULL
-            } else {
-              if (!is.matrix(demand.param$pi) ||
-                nrow(demand.param$pi) != demand.param$nDemog ||
-                ncol(demand.param$pi) != nChar) {
-                stop("'pi' must be a nDemog x L matrix where L is the number of characteristics.")
-              }
-            }
-          }
-        }
-      }
-
-      ## An outside option is assumed to exist if all mean valuations are non-zero
-      ## For BLP, meanval might not be in demand.param yet (recovered via BLP contraction)
-      if ("meanval" %in% names(demand.param)) {
-        if (all(demand.param$meanval != 0)) {
-          normIndex <- NA
-          # Only override shares if they weren't explicitly provided by user
-          if (!sharesProvided) {
-            shares <- rep(1 / (nprods + 1), nprods)
-          }
-        } else {
-          normIndex <- which(demand.param$meanval == 0)
-
-          if (length(normIndex) > 1) {
-            warning("multiple values of meanval are equal to zero. Normalizing with respect to the first product with zero mean value.")
-            normIndex <- normIndex[1]
-          }
+    if ("meanval" %in% names(demand.param)) {
+      if (all(demand.param$meanval != 0)) {
+        normIndex <- NA_integer_
+        if (!sharesProvided) {
+          shares <- rep(1 / (nprods + 1), nprods)
         }
       } else {
-        # meanval not provided - this should only happen for BLP
-        # and we've already verified shares were provided (error thrown at line 251 if not)
-        # Assume outside good exists, will be determined after BLP contraction
-        normIndex <- NA
-        # sharesProvided must be TRUE here (or we would have errored), so don't override shares
+        normIndex <- which(demand.param$meanval == 0)[1]
       }
+    } else {
+      normIndex <- NA_integer_
+    }
 
-      # Determine alpha mean and set output sign accordingly (TRUE if alpha<0, FALSE if alpha>0)
-      # Accept aliases: alpha, alphaMean, alpha_mean
-      alphaVal <- ifelse("alpha" %in% names(demand.param), demand.param$alpha,
-        ifelse("alphaMean" %in% names(demand.param), demand.param$alphaMean,
-          ifelse("alpha_mean" %in% names(demand.param), demand.param$alpha_mean, NA)
-        )
-      )
-
-      if (length(alphaVal) != 1 || is.na(alphaVal)) {
-        stop("'demand.param' must include a scalar 'alpha' (or 'alphaMean'/'alpha_mean').")
+    alphaVal <- if ("alpha" %in% names(demand.param)) {
+      demand.param$alpha
+    } else if ("alphaMean" %in% names(demand.param)) {
+      demand.param$alphaMean
+    } else {
+      demand.param$alpha_mean
+    }
+    if (!is.numeric(alphaVal) || length(alphaVal) != 1 || is.na(alphaVal) || !is.finite(alphaVal)) {
+      stop("'demand.param' must include a scalar 'alpha' (or 'alphaMean'/'alpha_mean').")
+    }
+    demand.param$alpha <- alphaVal
+    outputFlag <- alphaVal < 0
+    shareInside <- sum(shares)
+    if (missing(priceOutside)) {
+      priceOutside <- 0
+    }
+    if (marginsProvided) {
+      warning("'margins' supplied to 'sim()' are not used for BLP calibration; marginal costs are recovered from observed prices and the demand system.")
+    }
+  } else if (demand %in% c("Logit", "LogitNests")) {
+    if (!("meanval" %in% names(demand.param))) {
+      stop("'demand.param' does not contain 'meanval'.")
+    }
+    if (length(demand.param$meanval) != nprods || any(is.na(demand.param$meanval))) {
+      stop("'meanval' must be a length-k vector of product mean valuations. NAs not allowed.")
+    }
+    if (all(demand.param$meanval != 0)) {
+      normIndex <- NA_integer_
+      if (!sharesProvided) {
+        shares <- rep(1 / (nprods + 1), nprods)
       }
-      # Normalize into 'alpha' for downstream methods
-      demand.param$alpha <- alphaVal
-      # output=TRUE for negative alpha (output market), FALSE for positive alpha (input market)
-      outputFlag <- alphaVal < 0
-
-      shareInside <- sum(shares)
-      if (missing(priceOutside)) {
-        priceOutside <- 0
+    } else {
+      normIndex <- which(demand.param$meanval == 0)[1]
+    }
+    alphaVal <- if ("alpha" %in% names(demand.param)) {
+      demand.param$alpha
+    } else if ("alphaMean" %in% names(demand.param)) {
+      demand.param$alphaMean
+    } else {
+      demand.param$alpha_mean
+    }
+    if (!is.numeric(alphaVal) || length(alphaVal) != 1 || is.na(alphaVal) || !is.finite(alphaVal)) {
+      stop("'demand.param' must include a scalar 'alpha' (or 'alphaMean'/'alpha_mean').")
+    }
+    demand.param$alpha <- alphaVal
+    outputFlag <- alphaVal < 0
+    shareInside <- sum(shares)
+    if (missing(priceOutside)) {
+      priceOutside <- 0
+    }
+    if (demand == "LogitNests") {
+      if (!("sigma" %in% names(demand.param))) {
+        stop("'demand.param' does not contain 'sigma'.")
+      }
+      if (missing(nests) || length(nests) != nprods) {
+        stop("When 'demand' equals 'LogitNests', 'nests' must equal a vector whose length equals the number of products.")
+      }
+      if (!is.numeric(demand.param$sigma) || any(!is.finite(demand.param$sigma)) ||
+        any(demand.param$sigma <= 0) || any(demand.param$sigma > 1)) {
+        stop("'demand.param$sigma' must contain numeric nesting parameters in (0,1].")
+      }
+      if (length(demand.param$sigma) == 1) {
+        constraint <- TRUE
+        demand.param$sigma <- rep(demand.param$sigma, nlevels(nests))
+      } else {
+        constraint <- FALSE
+      }
+      if (nlevels(nests) != length(demand.param$sigma)) {
+        stop("The number of nests in 'nests' must either equal the number of nesting parameters in 'demand.param$sigma'.")
+      }
+    }
+  } else if (demand %in% c("CES", "CESNests")) {
+    if (!("meanval" %in% names(demand.param)) ||
+      length(demand.param$meanval) != nprods ||
+      any(is.na(demand.param$meanval))) {
+      stop("'demand.param' must contain a length-k vector 'meanval' with no missing values.")
+    }
+    if (!("gamma" %in% names(demand.param)) || !is.numeric(demand.param$gamma) ||
+      length(demand.param$gamma) != 1 ||
+      is.na(demand.param$gamma) || !is.finite(demand.param$gamma)) {
+      stop("'demand.param' must contain a scalar 'gamma'.")
+    }
+    outputFlag <- demand.param$gamma > 0
+    if ("shareInside" %in% names(demand.param)) {
+      shareInside <- demand.param$shareInside
+      if (!is.numeric(shareInside) || length(shareInside) != 1 || is.na(shareInside) || !is.finite(shareInside) ||
+        shareInside <= 0 || shareInside > 1) {
+        stop("'demand.param$shareInside' must be a scalar in (0, 1].")
+      }
+      demand.param$shareInside <- NULL
+      demand.param$alpha <- if (shareInside < 1) 1 / shareInside - 1 else NULL
+    } else if ("alpha" %in% names(demand.param)) {
+      if (!is.numeric(demand.param$alpha) || length(demand.param$alpha) != 1 || is.na(demand.param$alpha) ||
+        !is.finite(demand.param$alpha) || demand.param$alpha <= -1) {
+        stop("'demand.param$alpha' must be a scalar greater than -1.")
+      }
+      shareInside <- 1 / (1 + demand.param$alpha)
+    } else {
+      warning("'demand.param' does not contain either 'alpha' or 'shareInside'. Setting shareInside=1 and alpha=NULL.")
+      shareInside <- 1
+      demand.param$alpha <- NULL
+    }
+    normIndex <- which(demand.param$meanval == 1)[1]
+    if (is.na(normIndex)) {
+      normIndex <- NA_integer_
+      if (!sharesProvided) {
+        shares <- rep(1 / (nprods + 1), nprods)
+      }
+    }
+    if (missing(priceOutside)) {
+      priceOutside <- 1
+    }
+    if (demand == "CESNests") {
+      if (!("sigma" %in% names(demand.param))) {
+        stop("'demand.param' does not contain 'sigma'.")
+      }
+      if (missing(nests) || length(nests) != nprods) {
+        stop("When 'demand' equals 'CESNests', 'nests' must equal a vector whose length equals the number of products.")
+      }
+      if (!is.numeric(demand.param$sigma) || any(!is.finite(demand.param$sigma)) ||
+        any(demand.param$sigma <= 0) || any(demand.param$sigma > 1)) {
+        stop("'demand.param$sigma' must contain numeric nesting parameters in (0,1].")
+      }
+      if (length(demand.param$sigma) == 1) {
+        constraint <- TRUE
+        demand.param$sigma <- rep(demand.param$sigma, nlevels(nests))
+      } else {
+        constraint <- FALSE
+      }
+      if (nlevels(nests) != length(demand.param$sigma)) {
+        stop("The number of nests in 'nests' must either equal the number of nesting parameters in 'demand.param$sigma'.")
       }
     }
   } else if (demand == "LogitCap") {
     if (missing(capacities)) {
       stop("'capacities' must be supplied when 'demand' equals 'LogitCap'.")
     }
-    if (length(capacities) != nprods || any(is.na(capacities)) || any(capacities < 0)) {
+    if (length(capacities) != nprods || any(!is.finite(capacities)) || any(capacities < 0)) {
       stop("'capacities' must be a non-negative length-k vector.")
     }
-
-    alphaVal <- ifelse("alpha" %in% names(demand.param), demand.param$alpha,
-      ifelse("alphaMean" %in% names(demand.param), demand.param$alphaMean,
-        ifelse("alpha_mean" %in% names(demand.param), demand.param$alpha_mean, NA)
-      )
-    )
-
-    if (length(alphaVal) != 1 || is.na(alphaVal)) {
+    alphaVal <- if ("alpha" %in% names(demand.param)) {
+      demand.param$alpha
+    } else if ("alphaMean" %in% names(demand.param)) {
+      demand.param$alphaMean
+    } else {
+      demand.param$alpha_mean
+    }
+    if (!is.numeric(alphaVal) || length(alphaVal) != 1 || is.na(alphaVal) || !is.finite(alphaVal)) {
       stop("'demand.param' must include a scalar 'alpha' (or 'alphaMean'/'alpha_mean').")
     }
     demand.param$alpha <- alphaVal
     outputFlag <- alphaVal < 0
-
+    if (!("meanval" %in% names(demand.param)) ||
+      length(demand.param$meanval) != nprods ||
+      any(!is.finite(demand.param$meanval))) {
+      stop("For 'LogitCap' simulation, 'demand.param' must contain a finite length-k 'meanval' vector.")
+    }
     if (!("mktSize" %in% names(demand.param))) {
       mktSize <- sum(capacities)
       warning("'demand.param' does not contain 'mktSize'. Setting 'mktSize' equal to the sum of 'capacities'.")
@@ -580,98 +743,49 @@ shares = NULL,
     } else {
       mktSize <- demand.param$mktSize
     }
-    if (length(mktSize) != 1 || is.na(mktSize) || mktSize <= 0) {
+    if (length(mktSize) != 1 || !is.finite(mktSize) || mktSize <= 0) {
       stop("'demand.param$mktSize' must be a positive scalar.")
     }
     if (sum(capacities) > mktSize) {
       stop("'sum(capacities)' cannot exceed 'demand.param$mktSize'.")
     }
-
-    shares <- capacities / mktSize
-    shareInside <- sum(shares)
-    normIndex <- NA
     if (missing(priceOutside)) {
       priceOutside <- 0
     }
-  } else if (demand %in% c("CESNests", "CES")) {
-      if (!("gamma" %in% names(demand.param)) ||
-        length(demand.param$gamma) != 1) {
-        stop("'demand.param' must contain a scalar 'gamma'.")
-      }
-
-      ## Infer market orientation from gamma sign
-      ## For output markets (e.g., goods): gamma > 1
-      ## For input markets (e.g., deposits, procurement): gamma < 0
-      ## This matches the convention used in calcSlopes("CES")
-      outputFlag <- demand.param$gamma > 0
-
-      ## uncover Numeraire Coefficients
-      if (!("alpha" %in% names(demand.param)) &&
-        !("shareInside" %in% names(demand.param))) {
-        warning("'demand.param' does not contain either 'alpha' or 'shareInside'. Setting shareInside=1 and alpha=NULL.")
-        shareInside <- 1
-        demand.param$alpha <- NULL
-      } else if ("shareInside" %in% names(demand.param)) {
-        shareInside <- demand.param$shareInside
-        demand.param$shareInside <- NULL
-
-        if (shareInside < 1) {
-          demand.param$alpha <- 1 / shareInside - 1
-        } else {
-          demand.param$alpha <- NULL
-        }
-      } else {
-        shareInside <- 1 / (1 + demand.param$alpha)
-      }
-
-
-      ## An outside option is assumed to exist if all mean valuations are non-zero
-      if (all(demand.param$meanval != 1)) {
-        normIndex <- NA
-        shares <- rep(1 / (nprods + 1), nprods)
-      } else {
-        normIndex <- which(demand.param$meanval == 1)
-
-        if (length(normIndex) > 1) {
-          warning("multiple values of meanval are equal to one. Normalizing with respect to the first product with  mean value equal to 1.")
-          normIndex <- normIndex[1]
-        }
-      }
-
-
-      if (missing(priceOutside)) {
-        priceOutside <- 1
-      }
+    ## Capacities are constraints, not demand shares.  Recover the observed
+    ## shares from the supplied structural Logit parameters at the supplied
+    ## prices, then compare the implied quantities with capacity below.
+    normIndex <- if (any(demand.param$meanval == 0)) {
+      which(demand.param$meanval == 0)[1]
+    } else {
+      NA_integer_
     }
-
-    if (demand %in% c("CESNests", "LogitNests")) {
-      if (!("sigma" %in% names(demand.param))) {
-        stop("'demand.param' does not contain 'sigma'.")
-      }
-
-      if (missing(nests) ||
-        length(nests) != nprods) {
-        stop("When 'demand' equals 'CESNests' or 'LogitNests', 'nests' must equal a vector whose length equals the number of products.")
-      }
-
-      if (length(demand.param$sigma) == 1) {
-        constraint <- TRUE
-        demand.param$sigma <- rep(demand.param$sigma, nlevels(nests))
-      } else {
-        constraint <- FALSE
-      }
-
-
-      if (nlevels(nests) != length(demand.param$sigma)) {
-        stop("The number of nests in 'nests' must either equal the number of nesting parameters in 'demand.param$sigma'.")
-      }
+    eta <- demand.param$meanval + alphaVal * (prices - priceOutside)
+    rawShares <- exp(eta)
+    if (is.na(normIndex)) {
+      shares <- rawShares / (1 + sum(rawShares))
+    } else {
+      shares <- rawShares / sum(rawShares)
     }
-  if (demand == "BLP" && marginsProvided) {
-    warning("'margins' supplied to 'sim()' are not used for BLP calibration; marginal costs are recovered from observed prices and the demand system.")
+    shareInside <- sum(shares)
+    insideSize <- mktSize * shareInside
+    quantities <- mktSize * shares
+    if (any(!is.finite(quantities))) {
+      stop("'demand.param' implies non-finite quantities at the supplied prices.")
+    }
+    if (any(quantities > capacities + 1e-8)) {
+      stop("'demand.param' implies quantities above capacity at the supplied prices.")
+    }
+    constrained <- abs(quantities - capacities) <= 1e-8
+    if (any(constrained) && !marginsProvided) {
+      stop("'margins' must be supplied for products that are at capacity in a LogitCap simulation.")
+    }
+    if (any(constrained & !is.finite(margins))) {
+      stop("'margins' must be finite for products that are at capacity in a LogitCap simulation.")
+    }
   }
 
-
-  ## Checks for Linear-demand style models
+ ## Checks for Linear-demand style models
   if (demand %in% c("Linear", "LogLin", "AIDS")) {
     if (!("slopes" %in% names(demand.param))) {
       stop("'demand.param' does not contain 'slopes'")
@@ -720,6 +834,7 @@ shares = NULL,
   } else if (demand == "LogitNests") {
     result <- new(demand,
       prices = prices, shares = shares, margins = margins,
+      output = outputFlag,
       weights = sim_weights,
       mcDelta = mcDelta,
       subset = subset,
@@ -793,7 +908,7 @@ shares = NULL,
         output = outputFlag,
         labels = labels
       ),
-      bargaining = new("BargainingLogit",
+      bargaining = new(paste0("Bargaining", demand),
         prices = prices, shares = shares,
         margins = margins,
         weights = sim_weights,
@@ -810,7 +925,7 @@ shares = NULL,
         priceStart = priceStart,
         output = outputFlag,
         labels = labels,
-        cls = "BargainingLogit"
+        cls = paste0("Bargaining", demand)
       ),
       auction2nd = new(paste0("Auction2nd", demand),
         prices = prices, shares = shares,
@@ -829,7 +944,7 @@ shares = NULL,
         labels = labels,
         cls = paste0("Auction2nd", demand)
       ),
-      bargaining2nd = new("Bargaining2ndLogit",
+      bargaining2nd = new(paste0("Bargaining2nd", demand),
         prices = prices, shares = shares,
         margins = margins,
         weights = sim_weights,
@@ -846,24 +961,10 @@ shares = NULL,
         priceStart = priceStart,
         output = outputFlag,
         labels = labels,
-        cls = "Bargaining2ndLogit"
+        cls = paste0("Bargaining2nd", demand)
       )
     )
   } else if (demand == "LogitCap") {
-    if (!("mktSize" %in% names(demand.param))) {
-      if (!missing(capacities)) {
-        warning("'demand.param' does not contain 'mktSize'. Setting 'mktSize' equal to the sum of 'capacities'.")
-        mktSize <- sum(capacities)
-      } else {
-        stop("'demand.param' does not contain 'mktSize'")
-      }
-    } else {
-      mktSize <- demand.param$mktSize
-    }
-
-    shares <- capacities / mktSize
-    insideSize <- sum(capacities)
-
     result <- new(demand,
       prices = prices, shares = shares,
       margins = margins,
@@ -881,10 +982,17 @@ shares = NULL,
       labels = labels
     )
   } else if (demand == "Linear") {
+    ## The Linear and LogLin classes validate diversion ratios while they are
+    ## initialized, before sim() installs the user-supplied slope matrix.  Use
+    ## the implied diversion matrix as the placeholder so valid parameterized
+    ## simulations are not rejected by the class validator.  This is the same
+    ## identity used by calcSlopes,Linear-method: D_ij = -B_ji / B_jj.
+    sim_diversion <- -t(demand.param$slopes) /
+      matrix(diag(demand.param$slopes), nrow = nprods, ncol = nprods, byrow = TRUE)
     result <- new(demand,
       prices = prices, quantities = shares, margins = margins,
       shares = shares, mcDelta = mcDelta, subset = subset,
-      ownerPre = ownerPre, diversion = -diag(nprods),
+      ownerPre = ownerPre, diversion = sim_diversion,
       symmetry = identical(demand.param$slopes, t(demand.param$slopes)),
       ownerPost = ownerPost, priceStart = priceStart, labels = labels
     )
@@ -904,10 +1012,12 @@ shares = NULL,
       ownerPost = ownerPost, labels = labels
     )
   } else if (demand == "LogLin") {
+    sim_diversion <- -t(demand.param$slopes) /
+      matrix(diag(demand.param$slopes), nrow = nprods, ncol = nprods, byrow = TRUE)
     result <- new(demand,
       prices = prices, quantities = shares, margins = margins,
       shares = shares, mcDelta = mcDelta, subset = subset, priceStart = priceStart,
-      ownerPre = ownerPre, diversion = -diag(nprods),
+      ownerPre = ownerPre, diversion = sim_diversion,
       ownerPost = ownerPost, labels = labels
     )
   }
@@ -920,12 +1030,24 @@ shares = NULL,
     result@slopes <- demand.param
   }
 
+  signed_demand <- demand %in% c("Logit", "LogitNests", "LogitCap", "BLP")
+  if (identical(price_domain, "real") &&
+      !(signed_demand && !isTRUE(result@output))) {
+    stop("price_domain = 'real' supports input flat/nested/capacity Logit and BLP simulation only.")
+  }
+  if (methods::is(result, "LogitCap")) {
+    result@control.equ$price_domain <- price_domain
+  }
+
   ## Convert ownership vectors to ownership matrices before any calibration step
   result@ownerPre <- ownerToMatrix(result, TRUE)
   result@ownerPost <- ownerToMatrix(result, FALSE)
 
-  ## Recover any implied demand parameters needed before MC calibration
-  if (demand %in% c("BLP", "LogitCap")) {
+  ## Recover any implied demand parameters needed before MC calibration.
+  ## LogitCap simulations already received structural alpha/meanval above;
+  ## recalibrating them from capacity-bound margins makes alpha unidentified
+  ## and silently discards the user's demand parameters.
+  if (demand == "BLP") {
     result <- calcSlopes(result)
   }
 
@@ -933,6 +1055,9 @@ shares = NULL,
   result@pricePre <- prices
 
   ## Calibrate marginal costs from observed prices and demand params
+  if (demand == "LogitCap") {
+    result@mktSize <- mktSize
+  }
   result@mcPre <- calcMC(result, TRUE)
   result@mcPost <- calcMC(result, FALSE)
 
@@ -948,13 +1073,49 @@ shares = NULL,
   } else {
     result@pricePost <- calcPrices(result, FALSE, ...)
   }
+  if (signed_demand && !isTRUE(result@output)) {
+    .antitrust_check_simulated_rates(result, price_domain)
+  }
 
   if (any(grepl("logit", demand, ignore.case = TRUE), na.rm = TRUE)) {
     result@mktSize <- insideSize / sum(calcShares(result))
   } else if (any(grepl("ces", demand, ignore.case = TRUE), na.rm = TRUE)) {
-    result@mktSize <- insideSize * (1 + result@slopes$alpha)
+    alpha <- result@slopes$alpha
+    result@mktSize <- if (length(alpha) == 1 && is.finite(alpha)) {
+      insideSize * (1 + alpha)
+    } else {
+      insideSize
+    }
   }
 
 
   return(result)
+}
+
+.antitrust_check_simulated_rates <- function(result, price_domain) {
+  for (pre in c(TRUE, FALSE)) {
+    rates <- as.numeric(if (pre) result@pricePre else result@pricePost)
+    active <- if (pre) rep(TRUE, length(rates)) else result@subset
+    if (length(active) != length(rates) || anyNA(active) || !any(active)) {
+      stop("Input price-level simulation has an invalid active-product map.")
+    }
+    bad <- which(active & (!is.finite(rates) |
+      (identical(price_domain, "positive") & rates <= 0)))
+    if (!length(bad)) next
+    i <- bad[[1L]]
+    finite <- rates[active & is.finite(rates)]
+    category <- if (is.finite(rates[[i]]))
+      "positive_domain_violation" else "invalid_price_solution"
+    message <- if (identical(category, "positive_domain_violation"))
+      "Input equilibrium has a nonpositive rate; use price_domain = 'real' to retain signed rates."
+    else "Input equilibrium has a nonfinite active rate."
+    stop(structure(list(
+      message = message, call = NULL, category = category,
+      price_domain = price_domain,
+      minimum_rate = if (length(finite)) min(finite) else NA_real_,
+      minimum_product = as.character(result@labels[[i]]),
+      preMerger = pre),
+      class = c("antitrust_price_domain_error", "error", "condition")))
+  }
+  invisible(result)
 }
